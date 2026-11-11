@@ -18,7 +18,7 @@
 #include "pacman_def.h"
 
 // put the student names below (mandatory)
-const char *student_name = "Random";
+const char *student_name = "BATTAREL Tao";
 
 // put the prototypes of your additional functions/procedures below
 static void directionprinter(direction d);
@@ -45,12 +45,22 @@ direction pacman(
   bool south = false; // indicate whether pacman can go south; no by default
   bool west = false;  // indicate whether pacman can go west; no by default
   bool ok = false;    // turn true when a valid direction is randomly chosen
-
   int nx, ny;
-  get_next_position(x, y, xsize, ysize, d, &nx, &ny);
-  if (is_walkable(map, nx, ny)) {
-    // La direction dir est valide (même à travers un tunnel) !
-  }
+  // Peut-on aller au Nord ?
+  get_next_position(x, y, xsize, ysize, NORTH, &nx, &ny);
+  north = is_walkable(map, nx, ny);
+
+  // Peut-on aller à l'Est ?
+  get_next_position(x, y, xsize, ysize, EAST, &nx, &ny);
+  east = is_walkable(map, nx, ny);
+
+  // Peut-on aller au Sud ?
+  get_next_position(x, y, xsize, ysize, SOUTH, &nx, &ny);
+  south = is_walkable(map, nx, ny);
+
+  // Peut-on aller à l'Ouest ?
+  get_next_position(x, y, xsize, ysize, WEST, &nx, &ny);
+  west = is_walkable(map, nx, ny);
 
   // debug
   if (DEBUG)
@@ -135,21 +145,21 @@ static void directionprinter(direction d)
  */
 static void get_next_position(int x, int y, int xsize, int ysize, direction d, int *nx, int *ny) {
   // Initialisation de la position actuelle
-  *nx=x;
-  *ny=y;
+  *nx = x;
+  *ny = y;
   // application du decalage
   switch (d) {
     case NORTH:
-      *ny= (--y + ysize) % ysize;
+      *ny = (y - 1 + ysize) % ysize;
       break;
     case EAST:
-      *nx=++x % xsize;
+      *nx = (x + 1) % xsize;
       break;
     case SOUTH:
-      *ny=++y % ysize; // Monte d'une ligne (ou passe au bord sud si y == 0)
+      *ny = (y + 1) % ysize; // Descend d'une ligne (ou passe au bord sud si y == 0)
       break;
     case WEST:
-      *nx = (--x + xsize) % xsize; // Recule d'une colonne à gauche (ou passe à xsize - 1 si x == 0)
+      *nx = (x - 1 + xsize) % xsize; // Recule d'une colonne à gauche (ou passe à xsize - 1 si x == 0)
       break;
   }
 }
