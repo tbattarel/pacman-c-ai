@@ -23,6 +23,9 @@ const char *student_name = "Random";
 // put the prototypes of your additional functions/procedures below
 static void directionprinter(direction d);
 
+static void get_next_position(int x, int y, int xsize, int ysize, direction d, int *nx, int *ny);
+
+static bool is_walkable(char **map, int x, int y);
 // change the pacman function below to build your own player
 // your new pacman function can use as many additional functions/procedures as needed; put the code of these functions/procedures *AFTER* the pacman function
 direction pacman(
