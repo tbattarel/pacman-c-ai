@@ -46,18 +46,11 @@ direction pacman(
   bool west = false;  // indicate whether pacman can go west; no by default
   bool ok = false;    // turn true when a valid direction is randomly chosen
 
-  // can pacman go north?
-  if (y == 0 || (y > 0 && map[y - 1][x] != WALL && map[y - 1][x] != DOOR))
-    north = true;
-  // can pacman go east?
-  if (x == xsize - 1 || (x < xsize - 1 && map[y][x + 1] != WALL && map[y][x + 1] != DOOR))
-    east = true;
-  // can pacman go south?
-  if (y == ysize - 1 || (y < ysize - 1 && map[y + 1][x] != WALL && map[y + 1][x] != DOOR))
-    south = true;
-  // can pacman go west?
-  if (x == 0 || (x > 0 && map[y][x - 1] != WALL && map[y][x - 1] != DOOR))
-    west = true;
+  int nx, ny;
+  get_next_position(x, y, xsize, ysize, d, &nx, &ny);
+  if (is_walkable(map, nx, ny)) {
+    // La direction dir est valide (même à travers un tunnel) !
+  }
 
   // debug
   if (DEBUG)
@@ -121,4 +114,60 @@ static void directionprinter(direction d)
     printf("WEST");
     break;
   }
+}
+
+/**
+ * @brief Calcule les coordonnées de la case voisine dans une direction donnée.
+ *
+ * @details Stratégie de résolution :
+ * Le labyrinthe de Pacman possède des tunnels sur ses bords.
+ * Pour calculer la position suivante sans sortir des limites du tableau (0 à xsize-1
+ * et 0 à ysize-1), on applique le décalage correspondant à la direction (NORTH, EAST,
+ * SOUTH, WEST), puis on utilise l'opérateur modulo : (coord + decalage + taille) % taille.
+ *
+ * @param x         Abscisse actuelle (colonne).
+ * @param y         Ordonnée actuelle (ligne).
+ * @param xsize     Largeur totale de la carte (nombre de colonnes).
+ * @param ysize     Hauteur totale de la carte (nombre de lignes).
+ * @param d         Direction du mouvement envisagé.
+ * @param[out] nx   Pointeur vers l'abscisse calculée de la case d'arrivée.
+ * @param[out] ny   Pointeur vers l'ordonnée calculée de la case d'arrivée.
+ */
+static void get_next_position(int x, int y, int xsize, int ysize, direction d, int *nx, int *ny) {
+  // Initialisation de la position actuelle
+  *nx=x;
+  *ny=y;
+  // application du decalage
+  switch (d) {
+    case NORTH:
+      *ny= (--y + ysize) % ysize;
+      break;
+    case EAST:
+      *nx=++x % xsize;
+      break;
+    case SOUTH:
+      *ny=++y % ysize; // Monte d'une ligne (ou passe au bord sud si y == 0)
+      break;
+    case WEST:
+      *nx = (--x + xsize) % xsize; // Recule d'une colonne à gauche (ou passe à xsize - 1 si x == 0)
+      break;
+  }
+}
+
+/**
+ * @brief Vérifie si une case de la carte est franchissable par Pacman.
+ *
+ * @details Stratégie de résolution :
+ * Consulte le caractère présent dans la matrice map aux coordonnées (x, y).
+ * Une case est praticable si et seulement si elle ne contient ni un mur (WALL)
+ * ni la porte de l'antre des fantômes (DOOR).
+ *
+ * @param map   La carte du jeu (tableau 2D de caractères).
+ * @param x     Abscisse de la case à tester.
+ * @param y     Ordonnée de la case à tester.
+ * @return true si Pacman a le droit de se déplacer sur cette case, false sinon.
+ */
+static bool is_walkable(char **map, int x, int y) {
+  // Pacman perd immédiatement s'il touche un mur ou la porte des fantômes
+  return (map[y][x] != WALL && map[y][x] != DOOR);
 }
