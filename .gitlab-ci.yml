@@ -159,7 +159,8 @@ secrets_gitleaks:
         mv -f "${TMP_DIR}/gitleaks" "${TOOLS_DIR}/gitleaks"
         rm -rf "${TMP_DIR}"
       fi
-    - "${TOOLS_DIR}/gitleaks" git . --verbose --redact --report-format sarif --report-path reports/gitleaks.sarif
+    - export PATH="${TOOLS_DIR}:${PATH}"
+    - gitleaks git . --verbose --redact --report-format sarif --report-path reports/gitleaks.sarif
   artifacts:
     when: always
     paths:
@@ -217,8 +218,9 @@ scan_trivy:
         mv -f "${TMP_DIR}/trivy" "${TOOLS_DIR}/trivy"
         rm -rf "${TMP_DIR}"
       fi
-    - "${TOOLS_DIR}/trivy" fs --cache-dir "${TRIVY_CACHE}" --format cyclonedx --scanners vuln --output reports/sbom.cdx.json .
-    - "${TOOLS_DIR}/trivy" fs --cache-dir "${TRIVY_CACHE}" --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --exit-code 1 .
+    - export PATH="${TOOLS_DIR}:${PATH}"
+    - trivy fs --cache-dir "${TRIVY_CACHE}" --format cyclonedx --scanners vuln --output reports/sbom.cdx.json .
+    - trivy fs --cache-dir "${TRIVY_CACHE}" --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --exit-code 1 .
   artifacts:
     when: always
     paths:
