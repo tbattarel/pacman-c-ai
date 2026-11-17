@@ -1,3 +1,4 @@
+# Pipeline GitLab CI/CD DevSecOps pour GitLab Shell Runner (Linux x86_64)
 stages:
   - build
   - security
@@ -19,7 +20,6 @@ workflow:
 # Build léger pour branches de fonctionnalités, Merge Requests et branche dev
 build_light:
   stage: build
-  image: gcc:13
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH && $CI_COMMIT_BRANCH != "main"
@@ -40,7 +40,6 @@ build_light:
 # Build durci pour la release sur main (merge dev -> main)
 build_release:
   stage: build
-  image: gcc:13
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
   script:
@@ -84,31 +83,57 @@ build_release:
 # 2. DEVSECOPS (SAST, Qualité C, Secrets, Vulnérabilités / SBOM)
 # ---------------------------------------------------------------------------
 
-# Analyse statique C (bugs, fuites mémoire, pointeurs NULL, portabilité C99)
-sast_cppcheck:
+# Analyse statique C (GCC -fanalyzer + audits stricts + cppcheck/clang si présents)
+sast_c_static:
   stage: security
-  image: alpine:3.20
   dependencies: []
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH
   script:
-    - apk add --no-cache cppcheck
     - mkdir -p reports
-    - cppcheck --std=c99 --enable=warning,performance,portability --suppress=missingIncludeSystem --inline-suppr --error-exitcode=1 player.c
-    - cppcheck --std=c99 --enable=all --suppress=missingIncludeSystem --suppress=unusedFunction --inline-suppr --xml --xml-version=2 player.c 2> reports/cppcheck.xml || true
+    - gcc --version | head -n 1
+    - |
+      if gcc -fanalyzer -E -x c /dev/null >/dev/null 2>&1; then
+        echo "Exécution de GCC Static Analyzer (-fanalyzer)..."
+        if gcc -std=c99 -fanalyzer -Wall -Werror -c player.c -o "/tmp/player_fanalyzer_${CI_JOB_ID}.o" > reports/gcc-analyzer.txt 2>&1; then
+          cat reports/gcc-analyzer.txt
+          rm -f "/tmp/player_fanalyzer_${CI_JOB_ID}.o"
+        else
+          cat reports/gcc-analyzer.txt
+          rm -f "/tmp/player_fanalyzer_${CI_JOB_ID}.o"
+          exit 1
+        fi
+      else
+        echo "GCC -fanalyzer non disponible sur cette version de GCC." > reports/gcc-analyzer.txt
+      fi
+    - gcc -std=c99 -Wall -Wextra -Wshadow -Wformat=2 -c player.c -o "/tmp/player_strict_${CI_JOB_ID}.o" > reports/gcc-quality.txt 2>&1 || true
+    - rm -f "/tmp/player_strict_${CI_JOB_ID}.o"
+    - |
+      if command -v cppcheck >/dev/null 2>&1; then
+        echo "Exécution de cppcheck..."
+        cppcheck --std=c99 --enable=warning,performance,portability --suppress=missingIncludeSystem --inline-suppr --error-exitcode=1 player.c
+        cppcheck --std=c99 --enable=all --suppress=missingIncludeSystem --suppress=unusedFunction --inline-suppr --xml --xml-version=2 player.c 2> reports/cppcheck.xml || true
+      fi
+    - |
+      if command -v clang >/dev/null 2>&1; then
+        echo "Exécution de Clang Static Analyzer..."
+        clang --analyze -Xanalyzer -analyzer-output=text -std=c99 player.c > reports/clang-analyzer.txt 2>&1 || true
+        cat reports/clang-analyzer.txt
+        if grep -qE "(warning|error):" reports/clang-analyzer.txt; then
+          echo "Clang Static Analyzer a détecté un problème."
+          exit 1
+        fi
+      fi
   artifacts:
     when: always
     paths:
-      - reports/cppcheck.xml
+      - reports/
     expire_in: 14 days
 
 # Détection de secrets (tokens, clés, mots de passe dans l'historique Git)
 secrets_gitleaks:
   stage: security
-  image:
-    name: zricethezav/gitleaks:latest
-    entrypoint: [""]
   dependencies: []
   variables:
     GIT_DEPTH: 0
@@ -116,42 +141,46 @@ secrets_gitleaks:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH
   script:
-    - gitleaks detect --source . --verbose --redact
-
-# Analyse statique profonde Clang (chemins d'exécution) : avant/lors du passage sur main
-sast_clang_analyzer:
-  stage: security
-  image: alpine:3.20
-  dependencies: []
-  rules:
-    - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"
-    - if: $CI_COMMIT_BRANCH == "main"
-  script:
-    - apk add --no-cache clang musl-dev
-    - mkdir -p reports
-    - clang --analyze -Xanalyzer -analyzer-output=text -std=c99 player.c 2>&1 | tee reports/clang-analyzer.txt
+    - TOOLS_DIR="${HOME}/.cache/pacman-ci-tools/bin"
+    - mkdir -p "${TOOLS_DIR}" reports
     - |
-      if grep -qE "(warning|error):" reports/clang-analyzer.txt; then
-        echo "Clang Static Analyzer a détecté un problème."
-        exit 1
+      if [ ! -x "${TOOLS_DIR}/gitleaks" ]; then
+        EFFECTIVE_URL=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/gitleaks/gitleaks/releases/latest)
+        GL_TAG="${EFFECTIVE_URL##*/}"
+        GL_VER="${GL_TAG#v}"
+        GL_TAR="gitleaks_${GL_VER}_linux_x64.tar.gz"
+        GL_BASE="https://github.com/gitleaks/gitleaks/releases/download/${GL_TAG}"
+        TMP_DIR=$(mktemp -d "${TOOLS_DIR}/.tmp.XXXXXX")
+        curl -fsSL -o "${TMP_DIR}/${GL_TAR}" "${GL_BASE}/${GL_TAR}"
+        curl -fsSL -o "${TMP_DIR}/checksums.txt" "${GL_BASE}/gitleaks_${GL_VER}_checksums.txt"
+        (cd "${TMP_DIR}" && grep "${GL_TAR}" checksums.txt | sha256sum -c -)
+        tar -xzf "${TMP_DIR}/${GL_TAR}" -C "${TMP_DIR}" gitleaks
+        chmod +x "${TMP_DIR}/gitleaks"
+        mv -f "${TMP_DIR}/gitleaks" "${TOOLS_DIR}/gitleaks"
+        rm -rf "${TMP_DIR}"
       fi
+    - "${TOOLS_DIR}/gitleaks" git . --verbose --redact --report-format sarif --report-path reports/gitleaks.sarif
   artifacts:
     when: always
     paths:
-      - reports/clang-analyzer.txt
-    expire_in: 30 days
+      - reports/gitleaks.sarif
+    expire_in: 14 days
 
 # Audit sécurité C / CWE (flawfinder) : avant/lors du passage sur main
 sast_flawfinder:
   stage: security
-  image: python:3.12-slim
   dependencies: []
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"
     - if: $CI_COMMIT_BRANCH == "main"
   script:
-    - pip install --no-cache-dir flawfinder
+    - export PATH="${HOME}/.local/bin:${PATH}"
     - mkdir -p reports
+    - |
+      if ! command -v flawfinder >/dev/null 2>&1; then
+        pip install --no-cache-dir flawfinder 2>/dev/null \
+          || pip install --no-cache-dir --break-system-packages flawfinder
+      fi
     - flawfinder --html player.c > reports/flawfinder.html
     - flawfinder --sarif player.c > reports/flawfinder.sarif
     - flawfinder --error-level=4 player.c
@@ -165,24 +194,31 @@ sast_flawfinder:
 # Scan vulnérabilités, secrets, misconfigs + génération SBOM CycloneDX (Trivy)
 scan_trivy:
   stage: security
-  image:
-    name: aquasec/trivy:latest
-    entrypoint: [""]
   dependencies: []
   variables:
     TRIVY_NO_PROGRESS: "true"
-    TRIVY_CACHE_DIR: ".trivycache/"
-  cache:
-    key: trivy-db
-    paths:
-      - .trivycache/
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event" && $CI_MERGE_REQUEST_TARGET_BRANCH_NAME == "main"
     - if: $CI_COMMIT_BRANCH == "main"
   script:
-    - mkdir -p reports
-    - trivy fs --format cyclonedx --scanners vuln --output reports/sbom.cdx.json .
-    - trivy fs --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --exit-code 1 .
+    - TOOLS_DIR="${HOME}/.cache/pacman-ci-tools/bin"
+    - TRIVY_CACHE="${HOME}/.cache/pacman-ci-tools/trivy-db"
+    - mkdir -p "${TOOLS_DIR}" "${TRIVY_CACHE}" reports
+    - |
+      if [ ! -x "${TOOLS_DIR}/trivy" ]; then
+        EFFECTIVE_URL=$(curl -fsSLI -o /dev/null -w '%{url_effective}' https://github.com/aquasecurity/trivy/releases/latest)
+        TV_TAG="${EFFECTIVE_URL##*/}"
+        TV_VER="${TV_TAG#v}"
+        TV_TAR="trivy_${TV_VER}_Linux-64bit.tar.gz"
+        TMP_DIR=$(mktemp -d "${TOOLS_DIR}/.tmp.XXXXXX")
+        curl -fsSL -o "${TMP_DIR}/${TV_TAR}" "https://github.com/aquasecurity/trivy/releases/download/${TV_TAG}/${TV_TAR}"
+        tar -xzf "${TMP_DIR}/${TV_TAR}" -C "${TMP_DIR}" trivy
+        chmod +x "${TMP_DIR}/trivy"
+        mv -f "${TMP_DIR}/trivy" "${TOOLS_DIR}/trivy"
+        rm -rf "${TMP_DIR}"
+      fi
+    - "${TOOLS_DIR}/trivy" fs --cache-dir "${TRIVY_CACHE}" --format cyclonedx --scanners vuln --output reports/sbom.cdx.json .
+    - "${TOOLS_DIR}/trivy" fs --cache-dir "${TRIVY_CACHE}" --scanners vuln,secret,misconfig --severity HIGH,CRITICAL --exit-code 1 .
   artifacts:
     when: always
     paths:
@@ -194,7 +230,6 @@ scan_trivy:
 # ---------------------------------------------------------------------------
 test_smoke:
   stage: test
-  image: gcc:13
   rules:
     - if: $CI_PIPELINE_SOURCE == "merge_request_event"
     - if: $CI_COMMIT_BRANCH
@@ -206,30 +241,50 @@ test_smoke:
     - if [ -x ./pacman-ubsan ]; then ./pacman-ubsan; fi
 
 # ---------------------------------------------------------------------------
-# 4. RELEASE (automatique lors du merge dev -> main)
+# 4. RELEASE (automatique lors du merge dev -> main via API GitLab)
 # ---------------------------------------------------------------------------
 create_release:
   stage: release
-  image: registry.gitlab.com/gitlab-org/release-cli:latest
   dependencies:
     - build_release
   rules:
     - if: $CI_COMMIT_BRANCH == "main"
   script:
-    - echo "Création de la release ${RELEASE_TAG} pour le commit ${CI_COMMIT_SHA}"
-  release:
-    tag_name: "$RELEASE_TAG"
-    ref: "$CI_COMMIT_SHA"
-    name: "Pacman $RELEASE_TAG"
-    description: "Release ${RELEASE_TAG} générée automatiquement depuis main (commit ${CI_COMMIT_SHORT_SHA})."
-    assets:
-      links:
-        - name: "Exécutable Linux (pacman)"
-          url: "$PACMAN_BIN_URL"
-          link_type: "package"
-        - name: "Archive complète (pacman + levels)"
-          url: "$PACMAN_TAR_URL"
-          link_type: "package"
-        - name: "Empreintes SHA-256 (SHA256SUMS.txt)"
-          url: "$PACMAN_SHA_URL"
-          link_type: "other"
+    - |
+      cat <<EOF > release.json
+      {
+        "tag_name": "${RELEASE_TAG}",
+        "ref": "${CI_COMMIT_SHA}",
+        "name": "Pacman ${RELEASE_TAG}",
+        "description": "Release ${RELEASE_TAG} générée automatiquement depuis main (commit ${CI_COMMIT_SHORT_SHA}).",
+        "assets": {
+          "links": [
+            {
+              "name": "Exécutable Linux (pacman)",
+              "url": "${PACMAN_BIN_URL}",
+              "link_type": "package"
+            },
+            {
+              "name": "Archive complète (pacman + levels)",
+              "url": "${PACMAN_TAR_URL}",
+              "link_type": "package"
+            },
+            {
+              "name": "Empreintes SHA-256 (SHA256SUMS.txt)",
+              "url": "${PACMAN_SHA_URL}",
+              "link_type": "other"
+            }
+          ]
+        }
+      }
+      EOF
+    - |
+      HTTP_CODE=$(curl -sS -o release_resp.json -w "%{http_code}" \
+        --request POST \
+        --header "JOB-TOKEN: ${CI_JOB_TOKEN}" \
+        --header "Content-Type: application/json" \
+        --data @release.json \
+        "${CI_API_V4_URL}/projects/${CI_PROJECT_ID}/releases")
+      cat release_resp.json
+      echo ""
+      test "${HTTP_CODE}" = "201" || test "${HTTP_CODE}" = "200"
