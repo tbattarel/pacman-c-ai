@@ -126,6 +126,7 @@ static void directionprinter(direction d)
   }
 }
 
+
 /**
  * @brief Calcule les coordonnées de la case voisine dans une direction donnée.
  *
@@ -163,6 +164,7 @@ static void get_next_position(int x, int y, int xsize, int ysize, direction d, i
       break;
   }
 }
+
 
 /**
  * @brief Vérifie si une case de la carte est franchissable par Pacman.

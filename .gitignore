@@ -1,2 +1,26 @@
-/cmake-build-debug/
+# IDE / éditeurs
 .idea
+.vscode/
+
+# Dossiers de build CMake / CLion et rapports CI locaux
+cmake-build-*/
+build/
+dist/
+reports/
+.trivycache/
+
+# Exécutables et artefacts de compilation C
+pacman
+pacman-ubsan
+*.exe
+*.out
+*.o
+*.obj
+*.a
+*.lib
+*.so
+*.dll
+*.dylib
+
+# Conserver le moteur précompilé fourni par le sujet
+!pacman.o

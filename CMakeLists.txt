@@ -10,5 +10,5 @@ add_compile_options(-Wall)
 
 # Équivalent de -o pacman player.c pacman.o
 # On indique que l'exécutable final "pacman" a besoin de player.c et pacman.o
-add_executable(pacman "linux-windows-intel-amd/player.c" "linux-windows-intel-amd/pacman.o")
+add_executable(pacman "player.c" "pacman.o")
 target_link_libraries(pacman m)
