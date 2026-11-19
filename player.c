@@ -61,7 +61,7 @@ static void free_int_grid(int **grid, int ymax);
 static int **compute_ghost_distances(char **map, int xmax, int ymax, const object ghosts[], int nb_ghosts);
 
 
-// static int count_walkable_neighbors(char **map, int cx, int cy, int xmax, int ymax);
+static int count_walkable_neighbors(char **map, int cx, int cy, int xmax, int ymax);
 //
 // static direction find_escape_direction(
 //     char **map,
@@ -636,22 +636,32 @@ static int **compute_ghost_distances(char **map, int xmax, int ymax, const objec
   return dist_ghost;
 }
 
-// /**
-//  * @brief Calcule le degré de liberté d'une case dans le graphe de Pacman.
-//  *
-//  * @details Stratégie de résolution :
-//  * Compte combien des 4 directions (NORTH, EAST, SOUTH, WEST) autour de (cx, cy)
-//  * mènent à une case praticable par Pacman (ni WALL ni DOOR, téléportations incluses).
-//  * Permet d'identifier les culs-de-sac (degre <= 1) et les carrefours (degre >= 3).
-//  *
-//  * @param map   La carte du jeu (tableau 2D de caractères).
-//  * @param cx    Abscisse de la case évaluée.
-//  * @param cy    Ordonnée de la case évaluée.
-//  * @param xmax  Largeur de la carte (xsize).
-//  * @param ymax  Hauteur de la carte (ysize).
-//  * @return Nombre de sorties praticables autour de (cx, cy) dans [0, 4].
-//  */
-// static int count_walkable_neighbors(char **map, int cx, int cy, int xmax, int ymax);
+/**
+ * @brief Calcule le degré de liberté d'une case dans le graphe de Pacman.
+ *
+ * @details Stratégie de résolution :
+ * Compte combien des 4 directions (NORTH, EAST, SOUTH, WEST) autour de (cx, cy)
+ * mènent à une case praticable par Pacman (ni WALL ni DOOR, téléportations incluses).
+ * Permet d'identifier les culs-de-sac (degre <= 1) et les carrefours (degre >= 3).
+ *
+ * @param map   La carte du jeu (tableau 2D de caractères).
+ * @param cx    Abscisse de la case évaluée.
+ * @param cy    Ordonnée de la case évaluée.
+ * @param xmax  Largeur de la carte (xsize).
+ * @param ymax  Hauteur de la carte (ysize).
+ * @return Nombre de sorties praticables autour de (cx, cy) dans [0, 4].
+ */
+static int count_walkable_neighbors(char **map, int cx, int cy, int xmax, int ymax) {
+  int degre = 0;
+  for (int i = 0; i < 4; i++) {
+    int nx, ny;
+    get_next_position(cx, cy, xmax, ymax,(direction) i, &nx, &ny);
+    if (is_walkable(map, nx, ny)) {
+      degre++;
+    }
+  }
+  return degre;
+}
 //
 // /**
 //  * @brief Détermine la meilleure direction de fuite par BFS contraint (Diagramm Voronoï).
