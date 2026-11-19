@@ -86,14 +86,14 @@ static int count_walkable_neighbors(char **map, int cx, int cy, int xmax, int ym
 //     int remaining_energy_rounds,
 //     direction *out_dir);
 //
-// static bool find_explore_direction(
-//     int xmax,
-//     int ymax,
-//     int px,
-//     int py,
-//     int **weight_map,
-//     int **dist_ghost,
-//     direction *out_dir);
+static bool find_explore_direction(
+    int xmax,
+    int ymax,
+    int px,
+    int py,
+    int **weight_map,
+    int **dist_ghost,
+    direction *out_dir);
 
 
 
@@ -258,13 +258,28 @@ direction pacman(
   }
 
 
-  // guess a direction among the allowed four, until a valid choice is made
-  do
+
+  if (!find_explore_direction(xsize, ysize, x, y, weight_map, dist_ghost, &d))
   {
-    d = rand() % 4; // direction = enum compass that C maps NORTH to 0, EAST to 1,...
-    if ((d == NORTH && north) || (d == EAST && east) || (d == SOUTH && south) || (d == WEST && west))
-      ok = true;
-  } while (!ok);
+    // Repli aléatoire valide si aucune cible sûre n'a été trouvée
+    do
+    {
+      d = rand() % 4;
+      if ((d == NORTH && north) || (d == EAST && east) || (d == SOUTH && south) || (d == WEST && west))
+        ok = true;
+    } while (!ok);
+  }
+
+
+
+
+  // guess a direction among the allowed four, until a valid choice is made
+  // do
+  // {
+  //   d = rand() % 4; // direction = enum compass that C maps NORTH to 0, EAST to 1,...
+  //   if ((d == NORTH && north) || (d == EAST && east) || (d == SOUTH && south) || (d == WEST && west))
+  //     ok = true;
+  // } while (!ok);
 
   // debug
   if (DEBUG)
@@ -662,7 +677,7 @@ static int count_walkable_neighbors(char **map, int cx, int cy, int xmax, int ym
   }
   return degre;
 }
-//
+
 // /**
 //  * @brief Détermine la meilleure direction de fuite par BFS contraint (Diagramm Voronoï).
 //  *
@@ -697,7 +712,9 @@ static int count_walkable_neighbors(char **map, int cx, int cy, int xmax, int ym
 //     int **weight_map,
 //     const object energies[],
 //     int nb_energies,
-//     int safety_margin);
+//     int safety_margin) {
+//
+// }
 //
 // /**
 //  * @brief Recherche la direction pour chasser un fantôme en mode énergie par BFS.
@@ -729,30 +746,123 @@ static int count_walkable_neighbors(char **map, int cx, int cy, int xmax, int ym
 //     int nb_ghosts,
 //     int remaining_energy_rounds,
 //     direction *out_dir);
-//
-// /**
-//  * @brief Recherche la direction vers la case inexplorée la plus intéressante par BFS.
-//  *
-//  * @details Stratégie de résolution :
-//  * En l'absence de danger immédiat, parcourt le graphe G_P depuis (px, py) par BFS
-//  * (cases où weight_map != -1) pour trouver la case non explorée (weight_map > 0)
-//  * la plus proche ou de meilleur rapport poids / distance tout en évitant les zones
-//  * trop proches d'un fantôme (dist_ghost).
-//  *
-//  * @param xmax        Largeur de la carte (xsize).
-//  * @param ymax        Hauteur de la carte (ysize).
-//  * @param px          Abscisse actuelle de Pacman.
-//  * @param py          Ordonnée actuelle de Pacman.
-//  * @param weight_map  Matrice des poids de la carte ('.' -> VIRGIN_PATH_SCORE, murs = -1).
-//  * @param dist_ghost  Matrice des distances minimales aux fantômes D_F[y][x].
-//  * @param[out] out_dir Direction retenue pour l'exploration.
-//  * @return true si une cible d'exploration a été trouvée, false sinon.
-//  */
-// static bool find_explore_direction(
-//     int xmax,
-//     int ymax,
-//     int px,
-//     int py,
-//     int **weight_map,
-//     int **dist_ghost,
-//     direction *out_dir);
+
+/**
+ * @brief Recherche la direction vers la case inexplorée la plus intéressante par BFS.
+ *
+ * @details Stratégie de résolution :
+ * En l'absence de danger immédiat, parcourt le graphe G_P depuis (px, py) par BFS
+ * (cases où weight_map != -1) pour trouver la case non explorée (weight_map > 0)
+ * la plus proche ou de meilleur rapport poids / distance tout en évitant les zones
+ * trop proches d'un fantôme (dist_ghost).
+ *
+ * @param xmax        Largeur de la carte (xsize).
+ * @param ymax        Hauteur de la carte (ysize).
+ * @param px          Abscisse actuelle de Pacman.
+ * @param py          Ordonnée actuelle de Pacman.
+ * @param weight_map  Matrice des poids de la carte ('.' -> VIRGIN_PATH_SCORE, murs = -1).
+ * @param dist_ghost  Matrice des distances minimales aux fantômes D_F[y][x].
+ * @param[out] out_dir Direction retenue pour l'exploration.
+ * @return true si une cible d'exploration a été trouvée, false sinon.
+ */
+static bool find_explore_direction(
+    int xmax,
+    int ymax,
+    int px,
+    int py,
+    int **weight_map,
+    int **dist_ghost,
+    direction *out_dir)
+{
+  bool res = false;
+
+  // Vérification de la validité des pointeurs et de la position de départ
+  if (weight_map != NULL && out_dir != NULL &&
+      px >= 0 && px < xmax && py >= 0 && py < ymax &&
+      weight_map[py][px] != -1)
+  {
+    // Matrice des distances depuis Pacman (INT_MAX = non visité)
+    int **dist_pac = create_int_grid(xmax, ymax, INT_MAX);
+    // Matrice mémorisant le premier mouvement pris depuis (px, py) (-1 = aucun)
+    int **first_dir = create_int_grid(xmax, ymax, -1);
+    // File FIFO pour le parcours en largeur (au plus xmax * ymax cases)
+    point *queue = malloc((size_t)xmax * (size_t)ymax * sizeof(point));
+
+    if (dist_pac != NULL && first_dir != NULL && queue != NULL)
+    {
+      int head = 0; // Indice de lecture dans la file
+      int tail = 0; // Indice d'écriture dans la file
+
+      int best_weight = 0; // Poids de la meilleure cible trouvée
+      int best_dist = 1;   // Distance de la meilleure cible trouvée
+
+      // Initialisation du BFS à 1 source : la position actuelle de Pacman
+      dist_pac[py][px] = 0;
+      queue[tail].x = px;
+      queue[tail].y = py;
+      tail++;
+
+      // Parcours en largeur tant qu'il reste des cases à explorer dans la file
+      while (head < tail)
+      {
+        point curr = queue[head];
+        head++;
+
+        // Exploration des 4 voisins : NORTH(0), EAST(1), SOUTH(2), WEST(3)
+        for (int dir = 0; dir < 4; dir++)
+        {
+          int nx = 0;
+          int ny = 0;
+          get_next_position(curr.x, curr.y, xmax, ymax, (direction)dir, &nx, &ny);
+
+          // Case franchissable (ni WALL ni DOOR dans weight_map) et non encore visitée
+          if (weight_map[ny][nx] != -1 && dist_pac[ny][nx] == INT_MAX)
+          {
+            int next_dist = dist_pac[curr.y][curr.x] + 1;
+
+            // Prudence : on ne passe que si Pacman arrive strictement avant tout fantôme
+            bool safe = (dist_ghost == NULL || next_dist < dist_ghost[ny][nx]);
+            if (safe)
+            {
+              dist_pac[ny][nx] = next_dist;
+
+              // Propagation de la première direction prise depuis (px, py)
+              if (curr.x == px && curr.y == py)
+              {
+                first_dir[ny][nx] = dir;
+              }
+              else
+              {
+                first_dir[ny][nx] = first_dir[curr.y][curr.x];
+              }
+
+              // Si la case rapporte des points ('.' ou 'O'), on compare son ratio poids / distance
+              if (weight_map[ny][nx] > 0)
+              {
+                if (!res || (long)weight_map[ny][nx] * (long)best_dist > (long)best_weight * (long)next_dist)
+                {
+                  best_weight = weight_map[ny][nx];
+                  best_dist = next_dist;
+                  *out_dir = (direction)first_dir[ny][nx];
+                  res = true;
+                }
+              }
+
+              // Ajout du voisin en fin de file pour continuer la propagation
+              queue[tail].x = nx;
+              queue[tail].y = ny;
+              tail++;
+            }
+          }
+        }
+      }
+    }
+
+    // Libération systématique des structures temporaires (free_* ignore NULL)
+    free(queue);
+    free_int_grid(first_dir, ymax);
+    free_int_grid(dist_pac, ymax);
+  }
+
+  return res;
+}
