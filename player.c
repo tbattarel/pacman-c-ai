@@ -90,18 +90,16 @@ static direction find_escape_direction(
     const object energies[],
     int nb_energies,
     int safety_margin);
-//
-// static bool find_chase_direction(
-//     char **map,
-//     int xmax,
-//     int ymax,
-//     int px,
-//     int py,
-//     const object ghosts[],
-//     int nb_ghosts,
-//     int remaining_energy_rounds,
-//     direction *out_dir);
-//
+static bool find_chase_direction(
+    char **map,
+    int xmax,
+    int ymax,
+    int px,
+    int py,
+    const object ghosts[],
+    int nb_ghosts,
+    int remaining_energy_rounds,
+    direction *out_dir);
 static bool find_explore_direction(
     int xmax,
     int ymax,
@@ -926,37 +924,74 @@ static direction find_escape_direction(
 
   return best_dir;
 }
-//
-// /**
-//  * @brief Recherche la direction pour chasser un fantôme en mode énergie par BFS.
-//  *
-//  * @details Stratégie de résolution :
-//  * Lorsque Pacman est en mode énergie, lance un BFS depuis (px, py) sur le graphe G_P
-//  * pour calculer la distance réelle D_P vers chaque fantôme présent. Cible le fantôme
-//  * le plus proche atteignable avec une marge de sécurité avant l'expiration de
-//  * remaining_energy_rounds, et écrit la première direction à suivre dans *out_dir.
-//  *
-//  * @param map                      La carte du jeu (tableau 2D de caractères).
-//  * @param xmax                     Largeur de la carte (xsize).
-//  * @param ymax                     Hauteur de la carte (ysize).
-//  * @param px                       Abscisse actuelle de Pacman.
-//  * @param py                       Ordonnée actuelle de Pacman.
-//  * @param ghosts                   Tableau des fantômes localisés.
-//  * @param nb_ghosts                Nombre de fantômes dans le tableau.
-//  * @param remaining_energy_rounds  Nombre de tours restants en mode énergie.
-//  * @param[out] out_dir             Direction vers le fantôme ciblé si trouvé.
-//  * @return true si un fantôme atteignable à temps a été ciblé, false sinon.
-//  */
-// static bool find_chase_direction(
-//     char **map,
-//     int xmax,
-//     int ymax,
-//     int px,
-//     int py,
-//     const object ghosts[],
-//     int nb_ghosts,
-//     int remaining_energy_rounds,
-//     direction *out_dir);
+/**
+ * @brief Recherche la direction pour chasser un fantôme en mode énergie par BFS.
+ *
+ * @details Stratégie de résolution :
+ * Lorsque Pacman est en mode énergie, lance run_pacman_bfs depuis (px, py) sur G_P
+ * pour calculer la distance réelle D_P vers chaque fantôme présent. Cible le fantôme
+ * le plus proche atteignable avec une marge de sécurité avant l'expiration de
+ * remaining_energy_rounds, et écrit la première direction à suivre dans *out_dir.
+ *
+ * @param map                      La carte du jeu (tableau 2D de caractères).
+ * @param xmax                     Largeur de la carte (xsize).
+ * @param ymax                     Hauteur de la carte (ysize).
+ * @param px                       Abscisse actuelle de Pacman.
+ * @param py                       Ordonnée actuelle de Pacman.
+ * @param ghosts                   Tableau des fantômes localisés.
+ * @param nb_ghosts                Nombre de fantômes dans le tableau.
+ * @param remaining_energy_rounds  Nombre de tours restants en mode énergie.
+ * @param[out] out_dir             Direction vers le fantôme ciblé si trouvé.
+ * @return true si un fantôme atteignable à temps a été ciblé, false sinon.
+ */
+static bool find_chase_direction(
+    char **map,
+    int xmax,
+    int ymax,
+    int px,
+    int py,
+    const object ghosts[],
+    int nb_ghosts,
+    int remaining_energy_rounds,
+    direction *out_dir)
+{
+  bool res = false;
+
+  if (map != NULL && ghosts != NULL && out_dir != NULL && remaining_energy_rounds > 0)
+  {
+    bfs_map bfs = run_pacman_bfs(map, NULL, xmax, ymax, px, py, NULL, 0);
+    if (bfs.valid)
+    {
+      int best_ghost_dist = INT_MAX;
+
+      for (int i = 0; i < nb_ghosts; i++)
+      {
+        if (ghosts[i].present)
+        {
+          int gx = ghosts[i].x;
+          int gy = ghosts[i].y;
+
+          if (gx >= 0 && gx < xmax && gy >= 0 && gy < ymax)
+          {
+            int d_ghost = bfs.dist[gy][gx];
+            if (d_ghost != INT_MAX && bfs.first_dir[gy][gx] != -1 &&
+                d_ghost * 2 <= remaining_energy_rounds && d_ghost < best_ghost_dist)
+            {
+              best_ghost_dist = d_ghost;
+              *out_dir = (direction)bfs.first_dir[gy][gx];
+              res = true;
+            }
+          }
+        }
+      }
+
+      free_int_grid(bfs.first_dir, ymax);
+      free_int_grid(bfs.dist, ymax);
+    }
+  }
+
+  return res;
+}
 
 /**
  * @brief Recherche la direction vers la case inexplorée la plus intéressante par BFS.
