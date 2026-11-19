@@ -61,39 +61,39 @@ static void free_int_grid(int **grid, int ymax);
 static int **compute_ghost_distances(char **map, int xmax, int ymax, const object ghosts[], int nb_ghosts);
 
 
-static int count_walkable_neighbors(char **map, int cx, int cy, int xmax, int ymax);
-
-static direction find_escape_direction(
-    char **map,
-    int xmax,
-    int ymax,
-    int px,
-    int py,
-    int **dist_ghost,
-    int **weight_map,
-    const object energies[],
-    int nb_energies,
-    int safety_margin);
-
-static bool find_chase_direction(
-    char **map,
-    int xmax,
-    int ymax,
-    int px,
-    int py,
-    const object ghosts[],
-    int nb_ghosts,
-    int remaining_energy_rounds,
-    direction *out_dir);
-
-static bool find_explore_direction(
-    int xmax,
-    int ymax,
-    int px,
-    int py,
-    int **weight_map,
-    int **dist_ghost,
-    direction *out_dir);
+// static int count_walkable_neighbors(char **map, int cx, int cy, int xmax, int ymax);
+//
+// static direction find_escape_direction(
+//     char **map,
+//     int xmax,
+//     int ymax,
+//     int px,
+//     int py,
+//     int **dist_ghost,
+//     int **weight_map,
+//     const object energies[],
+//     int nb_energies,
+//     int safety_margin);
+//
+// static bool find_chase_direction(
+//     char **map,
+//     int xmax,
+//     int ymax,
+//     int px,
+//     int py,
+//     const object ghosts[],
+//     int nb_ghosts,
+//     int remaining_energy_rounds,
+//     direction *out_dir);
+//
+// static bool find_explore_direction(
+//     int xmax,
+//     int ymax,
+//     int px,
+//     int py,
+//     int **weight_map,
+//     int **dist_ghost,
+//     direction *out_dir);
 
 
 
