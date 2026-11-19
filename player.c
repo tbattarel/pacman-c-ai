@@ -473,7 +473,46 @@ static void free_weight_map(int **weight_map, int ymax)
  * @param init_value  Valeur initiale affectée à chaque case.
  * @return Pointeur vers la matrice 2D allouée, ou NULL en cas d'erreur d'allocation.
  */
-static int **create_int_grid(int xmax, int ymax, int init_value);
+static int **create_int_grid(int xmax, int ymax, int init_value)
+{
+  int **grid = NULL;
+
+  if (ymax > 0 && xmax > 0)
+  {
+    // Allocation du tableau de pointeurs de lignes
+    grid = malloc((size_t)ymax * sizeof(int *));
+    if (grid != NULL)
+    {
+      bool alloc_ok = true;
+      int y = 0;
+
+      // Allocation ligne par ligne tant que tout réussit
+      while (y < ymax && alloc_ok)
+      {
+        grid[y] = malloc((size_t)xmax * sizeof(int));
+        if (grid[y] == NULL)
+        {
+          // Nettoyage des y lignes déjà allouées + du tableau principal
+          free_int_grid(grid, y);
+          grid = NULL;
+          alloc_ok = false;
+        }
+        else
+        {
+          // Initialisation de toute la ligne avec init_value
+          for (int x = 0; x < xmax; x++)
+          {
+            grid[y][x] = init_value;
+          }
+          y++;
+        }
+      }
+    }
+  }
+
+  return grid;
+}
+
 
 /**
  * @brief Libère la mémoire allouée pour une matrice 2D d'entiers.
@@ -485,7 +524,17 @@ static int **create_int_grid(int xmax, int ymax, int init_value);
  * @param grid  Matrice 2D à libérer.
  * @param ymax  Nombre de lignes de la matrice.
  */
-static void free_int_grid(int **grid, int ymax);
+static void free_int_grid(int **grid, int ymax)
+{
+  if (grid != NULL)
+  {
+    for (int cy = 0; cy < ymax; cy++)
+    {
+      free(grid[cy]);
+    }
+    free(grid);
+  }
+}
 
 /**
  * @brief Calcule la carte des distances minimales aux fantômes par Multi-source BFS.
