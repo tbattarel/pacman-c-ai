@@ -11,6 +11,7 @@
 #include <stdbool.h> // bool, true, false
 #include <stdlib.h>  // rand
 #include <stdio.h>   // printf
+#include <limits.h> // INT_MAX
 
 // look at the file below for the definition of the direction type
 // .h must not be modified!
@@ -28,6 +29,12 @@ typedef struct object
   int y;
   bool present;
 } object;
+
+typedef struct point
+{
+  int x;
+  int y;
+} point;
 
 // put the prototypes of your additional functions/procedures below
 // Using static functions because they are only used within this file
@@ -226,6 +233,31 @@ direction pacman(
     }
   }
 
+  object ghosts[4] = {blinky, inky, pynky, clyde};
+  int **dist_ghost = compute_ghost_distances(map, xsize, ysize, ghosts, 4);
+
+  if (DEBUG && dist_ghost != NULL)
+  {
+    printf("Distance au fantome le plus proche : %d\n", dist_ghost[y][x]);
+    printf("Carte dist_ghost :\n");
+    for (int cy = 0; cy < ysize; cy++)
+    {
+      for (int cx = 0; cx < xsize; cx++)
+      {
+        if (dist_ghost[cy][cx] == INT_MAX)
+        {
+          printf("  *");
+        }
+        else
+        {
+          printf("%3d", dist_ghost[cy][cx]);
+        }
+      }
+      printf("\n");
+    }
+  }
+
+
   // guess a direction among the allowed four, until a valid choice is made
   do
   {
@@ -246,6 +278,7 @@ direction pacman(
 
   // Libération de la carte des poids avant de renvoyer la direction
   free_weight_map(weight_map, ysize);
+  free_int_grid(dist_ghost,ysize);
 
   // answer to the game engine
   return d;
@@ -507,6 +540,7 @@ static int **create_int_grid(int xmax, int ymax, int init_value)
           y++;
         }
       }
+
     }
   }
 
@@ -528,7 +562,7 @@ static void free_int_grid(int **grid, int ymax)
 {
   if (grid != NULL)
   {
-    for (int cy = 0; cy < ymax; cy++)
+    for (int cy = 0; cy < ymax; cy++) // Free each line of the grid
     {
       free(grid[cy]);
     }
@@ -552,7 +586,55 @@ static void free_int_grid(int **grid, int ymax)
  * @param nb_ghosts  Nombre d'entrées dans le tableau ghosts.
  * @return Matrice 2D dist_ghost[y][x] des distances au fantôme le plus proche, ou NULL.
  */
-static int **compute_ghost_distances(char **map, int xmax, int ymax, const object ghosts[], int nb_ghosts);
+static int **compute_ghost_distances(char **map, int xmax, int ymax, const object ghosts[], int nb_ghosts)
+{
+  int **dist_ghost = create_int_grid(xmax, ymax, INT_MAX); // INT_MAX equivalent à INFINITY. On aurait aussi pu utiliser -1.
+  if (dist_ghost != NULL) {
+    point *queue = malloc((size_t)xmax * (size_t)ymax * sizeof(point));
+    if (queue == NULL) {
+      free_int_grid(dist_ghost, ymax);
+      dist_ghost=NULL;
+    } else {
+      // Intialisation de la file d'attente
+      int head = 0;
+      int tail = 0;
+      for (int i=0; ghosts != NULL && i < nb_ghosts; i++) {
+        if (ghosts[i].present) { //Si on detecte un fantome on recupere sa position
+          int gx = ghosts[i].x;
+          int gy = ghosts[i].y;
+          if (gx >= 0 && gx < xmax && gy >= 0 && gy < ymax && dist_ghost[gy][gx] != 0)
+          // Si la case n'est pas déjà marquée à 0 (évite les doublons)
+          {
+            dist_ghost[gy][gx] = 0;
+            queue[tail].x = gx;
+            queue[tail].y = gy;
+            tail++;
+          }
+        }
+      }
+      while (head<tail) {
+        point current = queue[head];
+        head++;
+        for (int dir = 0; dir < 4; dir++)
+        {
+          int nx = 0;
+          int ny = 0;
+          get_next_position(current.x, current.y, xmax, ymax, (direction)dir, &nx, &ny);
+
+          if (map[ny][nx] != WALL && dist_ghost[ny][nx] == INT_MAX)  // Un fantome ne travers pas un WALL mais peu passer par la porte
+          {
+            dist_ghost[ny][nx] = dist_ghost[current.y][current.x] + 1;
+            queue[tail].x = nx;
+            queue[tail].y = ny;
+            tail++;
+          }
+        }
+      }
+      free(queue);
+    }
+  }
+  return dist_ghost;
+}
 
 /**
  * @brief Calcule le degré de liberté d'une case dans le graphe de Pacman.
@@ -572,7 +654,7 @@ static int **compute_ghost_distances(char **map, int xmax, int ymax, const objec
 static int count_walkable_neighbors(char **map, int cx, int cy, int xmax, int ymax);
 
 /**
- * @brief Détermine la meilleure direction de fuite par BFS contraint (Voronoï).
+ * @brief Détermine la meilleure direction de fuite par BFS contraint (Diagramm Voronoï).
  *
  * @details Stratégie de résolution :
  * Lance un BFS depuis Pacman (px, py) sur le graphe G_P (weight_map != -1) en
