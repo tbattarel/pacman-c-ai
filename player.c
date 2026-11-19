@@ -30,6 +30,7 @@ typedef struct object
 } object;
 
 // put the prototypes of your additional functions/procedures below
+// Using static functions because they are only used within this file
 static void directionprinter(direction d);
 
 static void get_next_position(int x, int y, int xsize, int ysize, direction d, int *nx, int *ny);
@@ -41,6 +42,7 @@ static void object_coordinates(char **map, char caract, int xmax, int ymax, obje
 static int **create_weight_map(char **map, int xmax, int ymax);
 
 static void free_weight_map(int **weight_map, int ymax);
+
 // change the pacman function below to build your own player
 // your new pacman function can use as many additional functions/procedures as needed; put the code of these functions/procedures *AFTER* the pacman function
 direction pacman(
@@ -98,45 +100,6 @@ direction pacman(
   // Création de la carte de poids pour le BFS (cases '.' inexplorées, 'O' énergies, murs...)
   int **weight_map = create_weight_map(map, xsize, ysize);
 
-  if (DEBUG)
-  {
-    printf("PACMAN: '%c' (%d, %d) | WALL: '%c' | PATH: '%c' | DOOR: '%c' | VIRGIN_PATH: '%c'\n"
-           "ENERGY: '%c' | GHOSTS: ['%c', '%c', '%c', '%c']\n"
-           "SCORES -> Dot: %d pts | Energizer: %d pts\n",
-           PACMAN, pacman_pos.x, pacman_pos.y, WALL, PATH, DOOR, VIRGIN_PATH,
-           ENERGY, GHOST1, GHOST2, GHOST3, GHOST4,
-           VIRGIN_PATH_SCORE, ENERGY_SCORE);
-    printf("Blinky (%d,%d) [%d] | Inky (%d,%d) [%d] | Pinky (%d,%d) [%d] | Clyde (%d,%d) [%d] | Door (%d,%d)\n",
-           blinky.x, blinky.y, blinky.present,
-           inky.x, inky.y, inky.present,
-           pynky.x, pynky.y, pynky.present,
-           clyde.x, clyde.y, clyde.present,
-           door.x, door.y);
-    printf("Energies trouvees (%d):", nb_energies);
-    for (int i = 0; i < nb_energies; i++)
-    {
-      printf(" (%d,%d)", energies[i].x, energies[i].y);
-    }
-    printf("\n");
-
-    if (weight_map != NULL)
-    {
-      int unexplored_count = 0;
-      for (int cy = 0; cy < ysize; cy++)
-      {
-        for (int cx = 0; cx < xsize; cx++)
-        {
-          if (weight_map[cy][cx] == VIRGIN_PATH_SCORE)
-          {
-            unexplored_count++;
-          }
-        }
-      }
-      printf("Cases '.' inexplorees dans weight_map : %d\n", unexplored_count);
-    }
-  }
-
-
   int nx, ny;
   // Peut-on aller au Nord ?
   get_next_position(x, y, xsize, ysize, NORTH, &nx, &ny);
@@ -176,6 +139,44 @@ direction pacman(
     if (west)
       directionprinter(WEST);
     printf("\n");
+  }
+
+  if (DEBUG)
+  {
+    printf("PACMAN: '%c' (%d, %d) | WALL: '%c' | PATH: '%c' | DOOR: '%c' | VIRGIN_PATH: '%c'\n"
+           "ENERGY: '%c' | GHOSTS: ['%c', '%c', '%c', '%c']\n"
+           "SCORES -> Dot: %d pts | Energizer: %d pts\n",
+           PACMAN, pacman_pos.x, pacman_pos.y, WALL, PATH, DOOR, VIRGIN_PATH,
+           ENERGY, GHOST1, GHOST2, GHOST3, GHOST4,
+           VIRGIN_PATH_SCORE, ENERGY_SCORE);
+    printf("Blinky (%d,%d) [%d] | Inky (%d,%d) [%d] | Pinky (%d,%d) [%d] | Clyde (%d,%d) [%d] | Door (%d,%d)\n",
+           blinky.x, blinky.y, blinky.present,
+           inky.x, inky.y, inky.present,
+           pynky.x, pynky.y, pynky.present,
+           clyde.x, clyde.y, clyde.present,
+           door.x, door.y);
+    printf("Energies trouvees (%d):", nb_energies);
+    for (int i = 0; i < nb_energies; i++)
+    {
+      printf(" (%d,%d)", energies[i].x, energies[i].y);
+    }
+    printf("\n");
+
+    if (weight_map != NULL)
+    {
+      int unexplored_count = 0;
+      for (int cy = 0; cy < ysize; cy++)
+      {
+        for (int cx = 0; cx < xsize; cx++)
+        {
+          if (weight_map[cy][cx] == VIRGIN_PATH_SCORE)
+          {
+            unexplored_count++;
+          }
+        }
+      }
+      printf("Cases '.' inexplorees dans weight_map : %d\n", unexplored_count);
+    }
   }
 
   // guess a direction among the allowed four, until a valid choice is made
