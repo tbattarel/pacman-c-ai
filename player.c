@@ -79,18 +79,17 @@ static bfs_map run_pacman_bfs(
     int py,
     int **dist_ghost,
     int safety_margin);
-//
-// static direction find_escape_direction(
-//     char **map,
-//     int xmax,
-//     int ymax,
-//     int px,
-//     int py,
-//     int **dist_ghost,
-//     int **weight_map,
-//     const object energies[],
-//     int nb_energies,
-//     int safety_margin);
+static direction find_escape_direction(
+    char **map,
+    int xmax,
+    int ymax,
+    int px,
+    int py,
+    int **dist_ghost,
+    int **weight_map,
+    const object energies[],
+    int nb_energies,
+    int safety_margin);
 //
 // static bool find_chase_direction(
 //     char **map,
@@ -804,43 +803,129 @@ static bfs_map run_pacman_bfs(
   return res;
 }
 
-// /**
-//  * @brief Détermine la meilleure direction de fuite par BFS contraint (Diagramm Voronoï).
-//  *
-//  * @details Stratégie de résolution :
-//  * Lance un BFS depuis Pacman (px, py) sur le graphe G_P (weight_map != -1) en
-//  * n'autorisant l'expansion vers un voisin v que si D_P(u) + 1 + safety_margin <= D_F(v),
-//  * formant ainsi la zone connexe sûre S tout en propageant la première direction prise.
-//  * Priorise une énergie 'O' présente dans S ; sinon choisit la case de S maximisant
-//  * une fonction d'utilité combinant distance aux fantômes, carrefours (anti cul-de-sac)
-//  * et poids des cases inexplorées (weight_map). En dernier recours (encerclé), choisit
-//  * le voisin immédiat praticable maximisant dist_ghost.
-//  *
-//  * @param map            La carte du jeu (tableau 2D de caractères).
-//  * @param xmax           Largeur de la carte (xsize).
-//  * @param ymax           Hauteur de la carte (ysize).
-//  * @param px             Abscisse actuelle de Pacman.
-//  * @param py             Ordonnée actuelle de Pacman.
-//  * @param dist_ghost     Matrice des distances minimales aux fantômes D_F[y][x].
-//  * @param weight_map     Matrice des poids de la carte ('.', 'O', murs = -1).
-//  * @param energies       Tableau des positions des énergies 'O'.
-//  * @param nb_energies    Nombre d'énergies trouvées dans energies.
-//  * @param safety_margin  Marge de sécurité delta (>= 1) par rapport aux fantômes.
-//  * @return Direction de fuite choisie parmi NORTH, EAST, SOUTH, WEST.
-//  */
-// static direction find_escape_direction(
-//     char **map,
-//     int xmax,
-//     int ymax,
-//     int px,
-//     int py,
-//     int **dist_ghost,
-//     int **weight_map,
-//     const object energies[],
-//     int nb_energies,
-//     int safety_margin) {
-//
-// }
+/**
+ * @brief Détermine la meilleure direction de fuite par BFS contraint (Diagramme de Voronoï).
+ *
+ * @details Stratégie de résolution :
+ * Lance run_pacman_bfs depuis (px, py) sur le graphe G_P avec la contrainte
+ * D_P + safety_margin <= D_F pour construire la zone connexe sûre S.
+ * Priorise une énergie 'O' présente dans S ; sinon choisit la case de S maximisant
+ * une fonction d'utilité combinant distance aux fantômes, carrefours (anti cul-de-sac)
+ * et poids des cases inexplorées (weight_map). En dernier recours (encerclé), choisit
+ * le voisin immédiat praticable maximisant dist_ghost.
+ *
+ * @param map            La carte du jeu (tableau 2D de caractères).
+ * @param xmax           Largeur de la carte (xsize).
+ * @param ymax           Hauteur de la carte (ysize).
+ * @param px             Abscisse actuelle de Pacman.
+ * @param py             Ordonnée actuelle de Pacman.
+ * @param dist_ghost     Matrice des distances minimales aux fantômes D_F[y][x].
+ * @param weight_map     Matrice des poids de la carte ('.', 'O', murs = -1).
+ * @param energies       Tableau des positions des énergies 'O'.
+ * @param nb_energies    Nombre d'énergies trouvées dans energies.
+ * @param safety_margin  Marge de sécurité delta (>= 1) par rapport aux fantômes.
+ * @return Direction de fuite choisie parmi NORTH, EAST, SOUTH, WEST.
+ */
+static direction find_escape_direction(
+    char **map,
+    int xmax,
+    int ymax,
+    int px,
+    int py,
+    int **dist_ghost,
+    int **weight_map,
+    const object energies[],
+    int nb_energies,
+    int safety_margin)
+{
+  direction best_dir = NORTH;
+  int fallback_best_ghost_dist = -1;
+
+  if (map != NULL && px >= 0 && px < xmax && py >= 0 && py < ymax)
+  {
+    // Plan B immédiat : voisin praticable le plus éloigné des fantômes
+    for (int dir = 0; dir < 4; dir++)
+    {
+      int nx = 0;
+      int ny = 0;
+      get_next_position(px, py, xmax, ymax, (direction)dir, &nx, &ny);
+
+      if (is_walkable(map, nx, ny))
+      {
+        int gdist = (dist_ghost != NULL) ? dist_ghost[ny][nx] : 0;
+        if (fallback_best_ghost_dist == -1 || gdist > fallback_best_ghost_dist)
+        {
+          fallback_best_ghost_dist = gdist;
+          best_dir = (direction)dir;
+        }
+      }
+    }
+
+    // Construction de la zone sûre S par BFS contraint
+    bfs_map bfs = run_pacman_bfs(map, weight_map, xmax, ymax, px, py, dist_ghost, safety_margin);
+    if (bfs.valid)
+    {
+      bool has_safe_cell = false;
+      int best_score = 0;
+
+      for (int cy = 0; cy < ymax; cy++)
+      {
+        for (int cx = 0; cx < xmax; cx++)
+        {
+          int d_pac = bfs.dist[cy][cx];
+          if (d_pac > 0 && d_pac != INT_MAX && bfs.first_dir[cy][cx] != -1)
+          {
+            // Évaluation stratégique : éloignement + carrefour - cul-de-sac + points
+            int gdist = (dist_ghost != NULL && dist_ghost[cy][cx] != INT_MAX)
+                            ? dist_ghost[cy][cx]
+                            : (xmax + ymax);
+            int deg = count_walkable_neighbors(map, cx, cy, xmax, ymax);
+            int w = (weight_map != NULL && weight_map[cy][cx] > 0) ? weight_map[cy][cx] : 0;
+
+            int score = 10 * gdist - 2 * d_pac + w;
+            if (deg >= 3)
+            {
+              score += 25; // Bonus carrefour : plusieurs sorties disponibles
+            }
+            else if (deg <= 1)
+            {
+              score -= 40; // Malus cul-de-sac : éviter les impasses
+            }
+
+            if (!has_safe_cell || score > best_score)
+            {
+              best_score = score;
+              best_dir = (direction)bfs.first_dir[cy][cx];
+              has_safe_cell = true;
+            }
+          }
+        }
+      }
+
+      // Priorité offensive : si une énergie 'O' est atteignable en sécurité, on fonce dessus
+      int best_energy_dist = INT_MAX;
+      for (int i = 0; energies != NULL && i < nb_energies; i++)
+      {
+        if (energies[i].present)
+        {
+          int ex = energies[i].x;
+          int ey = energies[i].y;
+          if (ex >= 0 && ex < xmax && ey >= 0 && ey < ymax &&
+              bfs.dist[ey][ex] < best_energy_dist && bfs.first_dir[ey][ex] != -1)
+          {
+            best_energy_dist = bfs.dist[ey][ex];
+            best_dir = (direction)bfs.first_dir[ey][ex];
+          }
+        }
+      }
+
+      free_int_grid(bfs.first_dir, ymax);
+      free_int_grid(bfs.dist, ymax);
+    }
+  }
+
+  return best_dir;
+}
 //
 // /**
 //  * @brief Recherche la direction pour chasser un fantôme en mode énergie par BFS.
