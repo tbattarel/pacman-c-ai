@@ -11,6 +11,7 @@
 #include <stdbool.h> // bool, true, false
 #include <stdlib.h>  // rand
 #include <stdio.h>   // printf
+#include <limits.h> // INT_MAX
 
 // look at the file below for the definition of the direction type
 // .h must not be modified!
@@ -20,12 +21,96 @@
 // put the student names below (mandatory)
 const char *student_name = "BATTAREL Tao";
 
+#define MAX_ENERGIES 32
+
+typedef struct object
+{
+  int x;
+  int y;
+  bool present;
+} object;
+
+typedef struct point
+{
+  int x;
+  int y;
+} point;
+
+typedef struct bfs_map
+{
+  int **dist;
+  int **first_dir;
+  bool valid;
+} bfs_map;
+
 // put the prototypes of your additional functions/procedures below
+// Using static functions because they are only used within this file
 static void directionprinter(direction d);
 
 static void get_next_position(int x, int y, int xsize, int ysize, direction d, int *nx, int *ny);
 
 static bool is_walkable(char **map, int x, int y);
+
+static void object_coordinates(char **map, char caract, int xmax, int ymax, object *entity);
+
+static int **create_weight_map(char **map, int xmax, int ymax);
+
+static void free_weight_map(int **weight_map, int ymax);
+
+// Algo prototype
+
+static int **create_int_grid(int xmax, int ymax, int init_value);
+
+
+static void free_int_grid(int **grid, int ymax);
+
+
+static int **compute_ghost_distances(char **map, int xmax, int ymax, const object ghosts[], int nb_ghosts);
+
+
+static int count_walkable_neighbors(char **map, int cx, int cy, int xmax, int ymax);
+
+static bfs_map run_pacman_bfs(
+    char **map,
+    int **weight_map,
+    int xmax,
+    int ymax,
+    int px,
+    int py,
+    int **dist_ghost,
+    int safety_margin);
+static direction find_escape_direction(
+    char **map,
+    int xmax,
+    int ymax,
+    int px,
+    int py,
+    int **dist_ghost,
+    int **weight_map,
+    const object energies[],
+    int nb_energies,
+    int safety_margin);
+static bool find_chase_direction(
+    char **map,
+    int xmax,
+    int ymax,
+    int px,
+    int py,
+    const object ghosts[],
+    int nb_ghosts,
+    int remaining_energy_rounds,
+    direction *out_dir);
+static bool find_explore_direction(
+    int xmax,
+    int ymax,
+    int px,
+    int py,
+    int **weight_map,
+    int **dist_ghost,
+    direction *out_dir);
+
+
+
 // change the pacman function below to build your own player
 // your new pacman function can use as many additional functions/procedures as needed; put the code of these functions/procedures *AFTER* the pacman function
 direction pacman(
@@ -39,12 +124,49 @@ direction pacman(
     int remainingenergymoderounds // number of remaining rounds in energy mode, if energy mode is true
 )
 {
-  direction d;        // the direction to return
-  bool north = false; // indicate whether pacman can go north; no by default
-  bool east = false;  // indicate whether pacman can go east; no by default
-  bool south = false; // indicate whether pacman can go south; no by default
-  bool west = false;  // indicate whether pacman can go west; no by default
-  bool ok = false;    // turn true when a valid direction is randomly chosen
+  direction d = NORTH; // the direction to return
+  bool north = false;  // indicate whether pacman can go north; no by default
+  bool east = false;   // indicate whether pacman can go east; no by default
+  bool south = false;  // indicate whether pacman can go south; no by default
+  bool west = false;   // indicate whether pacman can go west; no by default
+
+  // Recherche des entités uniques via object_coordinates (structures sur la pile)
+  object blinky, inky, pynky, clyde;
+  object pacman_pos = {.x = x, .y = y, .present = true};
+  object door;
+  object energies[MAX_ENERGIES];
+  int nb_energies = 0;
+
+  object_coordinates(map, GHOST1, xsize, ysize, &blinky);
+  object_coordinates(map, GHOST2, xsize, ysize, &inky);
+  object_coordinates(map, GHOST3, xsize, ysize, &pynky);
+  object_coordinates(map, GHOST4, xsize, ysize, &clyde);
+  object_coordinates(map, DOOR, xsize, ysize, &door);
+
+  // Remplissage du tableau des énergies ('O') depuis pacman()
+  for (int ey = 0; ey < ysize && nb_energies < MAX_ENERGIES; ey++)
+  {
+    for (int ex = 0; ex < xsize && nb_energies < MAX_ENERGIES; ex++)
+    {
+      if (map[ey][ex] == ENERGY)
+      {
+        energies[nb_energies].x = ex;
+        energies[nb_energies].y = ey;
+        energies[nb_energies].present = true;
+        nb_energies++;
+      }
+    }
+  }
+  for (int i = nb_energies; i < MAX_ENERGIES; i++)
+  {
+    energies[i].x = -1;
+    energies[i].y = -1;
+    energies[i].present = false;
+  }
+
+  // Création de la carte de poids pour le BFS (cases '.' inexplorées, 'O' énergies, murs...)
+  int **weight_map = create_weight_map(map, xsize, ysize);
+
   int nx, ny;
   // Peut-on aller au Nord ?
   get_next_position(x, y, xsize, ysize, NORTH, &nx, &ny);
@@ -86,13 +208,98 @@ direction pacman(
     printf("\n");
   }
 
-  // guess a direction among the allowed four, until a valid choice is made
-  do
+  if (DEBUG)
   {
-    d = rand() % 4; // direction = enum compass that C maps NORTH to 0, EAST to 1,...
-    if ((d == NORTH && north) || (d == EAST && east) || (d == SOUTH && south) || (d == WEST && west))
-      ok = true;
-  } while (!ok);
+    printf("PACMAN: '%c' (%d, %d) | WALL: '%c' | PATH: '%c' | DOOR: '%c' | VIRGIN_PATH: '%c'\n"
+           "ENERGY: '%c' | GHOSTS: ['%c', '%c', '%c', '%c']\n"
+           "SCORES -> Dot: %d pts | Energizer: %d pts\n",
+           PACMAN, pacman_pos.x, pacman_pos.y, WALL, PATH, DOOR, VIRGIN_PATH,
+           ENERGY, GHOST1, GHOST2, GHOST3, GHOST4,
+           VIRGIN_PATH_SCORE, ENERGY_SCORE);
+    printf("Blinky (%d,%d) [%d] | Inky (%d,%d) [%d] | Pinky (%d,%d) [%d] | Clyde (%d,%d) [%d] | Door (%d,%d)\n",
+           blinky.x, blinky.y, blinky.present,
+           inky.x, inky.y, inky.present,
+           pynky.x, pynky.y, pynky.present,
+           clyde.x, clyde.y, clyde.present,
+           door.x, door.y);
+    printf("Energies trouvees (%d):", nb_energies);
+    for (int i = 0; i < nb_energies; i++)
+    {
+      printf(" (%d,%d)", energies[i].x, energies[i].y);
+    }
+    printf("\n");
+
+    if (weight_map != NULL)
+    {
+      int unexplored_count = 0;
+      for (int cy = 0; cy < ysize; cy++)
+      {
+        for (int cx = 0; cx < xsize; cx++)
+        {
+          if (weight_map[cy][cx] == VIRGIN_PATH_SCORE)
+          {
+            unexplored_count++;
+          }
+        }
+      }
+      printf("Cases '.' inexplorees dans weight_map : %d\n", unexplored_count);
+    }
+  }
+
+  object ghosts[4] = {blinky, inky, pynky, clyde};
+  int **dist_ghost = compute_ghost_distances(map, xsize, ysize, ghosts, 4);
+
+  if (DEBUG && dist_ghost != NULL)
+  {
+    printf("Distance au fantome le plus proche : %d\n", dist_ghost[y][x]);
+    printf("Carte dist_ghost :\n");
+    for (int cy = 0; cy < ysize; cy++)
+    {
+      for (int cx = 0; cx < xsize; cx++)
+      {
+        if (dist_ghost[cy][cx] == INT_MAX)
+        {
+          printf("  *");
+        }
+        else
+        {
+          printf("%3d", dist_ghost[cy][cx]);
+        }
+      }
+      printf("\n");
+    }
+  }
+
+
+
+  // Décision stratégique : Chasse (si énergie) -> Fuite (si danger) -> Exploration -> Repli sûr
+  const int danger_radius = 6;
+  bool decision_made = false;
+
+  if (energy)
+  {
+    decision_made = find_chase_direction(
+        map, xsize, ysize, x, y, ghosts, 4, remainingenergymoderounds, &d);
+  }
+
+  if (!decision_made && !energy && dist_ghost != NULL && dist_ghost[y][x] <= danger_radius)
+  {
+    d = find_escape_direction(
+        map, xsize, ysize, x, y, dist_ghost, weight_map, energies, nb_energies, 1);
+    decision_made = true;
+  }
+
+  if (!decision_made)
+  {
+    decision_made = find_explore_direction(
+        xsize, ysize, x, y, weight_map, dist_ghost, &d);
+  }
+
+  if (!decision_made)
+  {
+    d = find_escape_direction(
+        map, xsize, ysize, x, y, dist_ghost, weight_map, energies, nb_energies, 0);
+  }
 
   // debug
   if (DEBUG)
@@ -101,6 +308,12 @@ direction pacman(
     directionprinter(d);
     printf("\n");
   }
+
+
+
+  // Libération de la carte des poids avant de renvoyer la direction
+  free_weight_map(weight_map, ysize);
+  free_int_grid(dist_ghost,ysize);
 
   // answer to the game engine
   return d;
@@ -182,4 +395,672 @@ static void get_next_position(int x, int y, int xsize, int ysize, direction d, i
 static bool is_walkable(char **map, int x, int y) {
   // Pacman perd immédiatement s'il touche un mur ou la porte des fantômes
   return (map[y][x] != WALL && map[y][x] != DOOR);
+}
+
+
+/**
+ * @brief Retourne la position d'un objet.
+ *
+ * @details Stratégie de résolution :
+ * Parcours le tableau a deux dimensions à la recherche de l'objet.
+ * Et passe par adresse ses coordonnées dans le struct.
+ *
+ * @param map   La carte du jeu (tableau 2D de caractères).
+ * @param caract     Caractère de l'objet à trouver.
+ * @param xmax     Abscisse maximale de la carte.
+ * @param ymax     Ordonnée maximale de la carte.
+ * @param entity     Pointeur vers le struct object.
+ */
+static void object_coordinates(char **map, char caract, int xmax, int ymax, object *entity)
+{
+  // Valeurs sûres si l'entité est absente de la carte
+  entity->x = -1;
+  entity->y = -1;
+  entity->present = false;
+
+  int y = 0;
+  while (!entity->present && y < ymax)
+  {
+    int x = 0; // Remis à 0 à chaque nouvelle ligne
+    while (!entity->present && x < xmax)
+    {
+      if (map[y][x] == caract)
+      {
+        entity->x = x;
+        entity->y = y;
+        entity->present = true;
+      }
+      x++;
+    }
+    y++;
+  }
+}
+
+/**
+ * @brief Construit une matrice 2D des poids de la carte pour le futur BFS / Dijkstra.
+ *
+ * @details Stratégie de résolution :
+ * Alloue dynamiquement un tableau 2D de même dimension que map (ysize x xmax)
+ * afin de traduire chaque caractère ASCII en poids exploitable pour la recherche de chemin :
+ * - Les murs (WALL) et la porte des fantômes (DOOR) valent -1 (infranchissables).
+ * - Les cases inexplorées (VIRGIN_PATH, '.') reçoivent un poids positif (VIRGIN_PATH_SCORE).
+ * - Les boules d'énergie (ENERGY, 'O') reçoivent le poids ENERGY_SCORE.
+ * - Les cases déjà explorées ou occupées (PATH, PACMAN, fantômes) reçoivent 0.
+ *
+ * @param map   La carte du jeu (tableau 2D de caractères).
+ * @param xmax  Largeur de la carte (nombre de colonnes).
+ * @param ymax  Hauteur de la carte (nombre de lignes).
+ * @return Pointeur vers la matrice 2D allouée (weight_map[y][x]), ou NULL en cas d'échec.
+ */
+static int **create_weight_map(char **map, int xmax, int ymax)
+{
+  if (ymax <= 0 || xmax <= 0)
+  {
+    return NULL;
+  }
+
+  // Allocation du tableau de pointeurs de lignes
+  int **weights = malloc((size_t)ymax * sizeof(int *));
+  if (weights == NULL)
+  {
+    return NULL;
+  }
+
+  // Allocation et remplissage ligne par ligne [y][x]
+  for (int cy = 0; cy < ymax; cy++)
+  {
+    weights[cy] = malloc((size_t)xmax * sizeof(int));
+    if (weights[cy] == NULL)
+    {
+      // Nettoyage en cas d'échec d'allocation
+      free_weight_map(weights, cy);
+      return NULL;
+    }
+
+    for (int cx = 0; cx < xmax; cx++)
+    {
+      char cell = map[cy][cx];
+      if (cell == WALL || cell == DOOR)
+      {
+        weights[cy][cx] = -1; // Case bloquée pour Pacman
+      }
+      else if (cell == VIRGIN_PATH)
+      {
+        weights[cy][cx] = VIRGIN_PATH_SCORE; // Poids prioritaire pour case inexplorée '.'
+      }
+      else if (cell == ENERGY)
+      {
+        weights[cy][cx] = ENERGY_SCORE; // Poids pour les énergies 'O'
+      }
+      else
+      {
+        weights[cy][cx] = 0; // Case déjà explorée (' ') ou autre entité franchissable
+      }
+    }
+  }
+
+  return weights;
+}
+
+/**
+ * @brief Libère la mémoire allouée pour la matrice des poids.
+ *
+ * @details Stratégie de résolution :
+ * Parcourt toutes les lignes de la matrice 2D pour les libérer une par une,
+ * puis libère le tableau de pointeurs principal. Ne fait rien si weight_map vaut NULL.
+ *
+ * @param weight_map  Matrice 2D des poids à libérer.
+ * @param ymax        Hauteur de la carte (nombre de lignes allouées).
+ */
+static void free_weight_map(int **weight_map, int ymax)
+{
+  if (weight_map == NULL)
+  {
+    return;
+  }
+
+  // Libération de chaque ligne avant le tableau principal
+  for (int cy = 0; cy < ymax; cy++)
+  {
+    free(weight_map[cy]);
+  }
+  free(weight_map);
+}
+
+
+/**
+ * @brief Alloue et initialise une matrice 2D d'entiers de taille ymax x xmax.
+ *
+ * @details Stratégie de résolution :
+ * Alloue dynamiquement un tableau 2D indexé en [y][x] (comme map et weight_map)
+ * et remplit chaque case avec init_value (ex. -1 ou INT_MAX pour marquer les
+ * sommets non encore visités avant un parcours BFS).
+ *
+ * @param xmax        Largeur de la grille (nombre de colonnes).
+ * @param ymax        Hauteur de la grille (nombre de lignes).
+ * @param init_value  Valeur initiale affectée à chaque case.
+ * @return Pointeur vers la matrice 2D allouée, ou NULL en cas d'erreur d'allocation.
+ */
+static int **create_int_grid(int xmax, int ymax, int init_value)
+{
+  int **grid = NULL;
+
+  if (ymax > 0 && xmax > 0)
+  {
+    // Allocation du tableau de pointeurs de lignes
+    grid = malloc((size_t)ymax * sizeof(int *));
+    if (grid != NULL)
+    {
+      bool alloc_ok = true;
+      int y = 0;
+
+      // Allocation ligne par ligne tant que tout réussit
+      while (y < ymax && alloc_ok)
+      {
+        grid[y] = malloc((size_t)xmax * sizeof(int));
+        if (grid[y] == NULL)
+        {
+          // Nettoyage des y lignes déjà allouées + du tableau principal
+          free_int_grid(grid, y);
+          grid = NULL;
+          alloc_ok = false;
+        }
+        else
+        {
+          // Initialisation de toute la ligne avec init_value
+          for (int x = 0; x < xmax; x++)
+          {
+            grid[y][x] = init_value;
+          }
+          y++;
+        }
+      }
+
+    }
+  }
+
+  return grid;
+}
+
+
+/**
+ * @brief Libère la mémoire allouée pour une matrice 2D d'entiers.
+ *
+ * @details Stratégie de résolution :
+ * Libère successivement chaque ligne de la grille puis le tableau principal
+ * de pointeurs. Ne fait rien si grid vaut NULL.
+ *
+ * @param grid  Matrice 2D à libérer.
+ * @param ymax  Nombre de lignes de la matrice.
+ */
+static void free_int_grid(int **grid, int ymax)
+{
+  if (grid != NULL)
+  {
+    for (int cy = 0; cy < ymax; cy++) // Free each line of the grid
+    {
+      free(grid[cy]);
+    }
+    free(grid);
+  }
+}
+
+/**
+ * @brief Calcule la carte des distances minimales aux fantômes par Multi-source BFS.
+ *
+ * @details Stratégie de résolution :
+ * Modélise la grille torique comme le graphe des fantômes G_F (murs WALL bloqués,
+ * porte DOOR autorisée, téléportations gérées par get_next_position).
+ * Initialise une file FIFO en y plaçant simultanément tous les fantômes présents
+ * à distance 0, puis propage les distances en largeur pour obtenir D_F(y, x).
+ *
+ * @param map        La carte du jeu (tableau 2D de caractères).
+ * @param xmax       Largeur de la carte (xsize).
+ * @param ymax       Hauteur de la carte (ysize).
+ * @param ghosts     Tableau des fantômes localisés sur la carte.
+ * @param nb_ghosts  Nombre d'entrées dans le tableau ghosts.
+ * @return Matrice 2D dist_ghost[y][x] des distances au fantôme le plus proche, ou NULL.
+ */
+static int **compute_ghost_distances(char **map, int xmax, int ymax, const object ghosts[], int nb_ghosts)
+{
+  int **dist_ghost = create_int_grid(xmax, ymax, INT_MAX); // INT_MAX equivalent à INFINITY. On aurait aussi pu utiliser -1.
+  if (dist_ghost != NULL) {
+    point *queue = malloc((size_t)xmax * (size_t)ymax * sizeof(point));
+    if (queue == NULL) {
+      free_int_grid(dist_ghost, ymax);
+      dist_ghost=NULL;
+    } else {
+      // Intialisation de la file d'attente
+      int head = 0;
+      int tail = 0;
+      for (int i=0; ghosts != NULL && i < nb_ghosts; i++) {
+        if (ghosts[i].present) { //Si on detecte un fantome on recupere sa position
+          int gx = ghosts[i].x;
+          int gy = ghosts[i].y;
+          if (gx >= 0 && gx < xmax && gy >= 0 && gy < ymax && dist_ghost[gy][gx] != 0)
+          // Si la case n'est pas déjà marquée à 0 (évite les doublons)
+          {
+            dist_ghost[gy][gx] = 0;
+            queue[tail].x = gx;
+            queue[tail].y = gy;
+            tail++;
+          }
+        }
+      }
+      while (head<tail) {
+        point current = queue[head];
+        head++;
+        for (int dir = 0; dir < 4; dir++)
+        {
+          int nx = 0;
+          int ny = 0;
+          get_next_position(current.x, current.y, xmax, ymax, (direction)dir, &nx, &ny);
+
+          if (map[ny][nx] != WALL && dist_ghost[ny][nx] == INT_MAX)  // Un fantome ne travers pas un WALL mais peu passer par la porte
+          {
+            dist_ghost[ny][nx] = dist_ghost[current.y][current.x] + 1;
+            queue[tail].x = nx;
+            queue[tail].y = ny;
+            tail++;
+          }
+        }
+      }
+      free(queue);
+    }
+  }
+  return dist_ghost;
+}
+
+/**
+ * @brief Calcule le degré de liberté d'une case dans le graphe de Pacman.
+ *
+ * @details Stratégie de résolution :
+ * Compte combien des 4 directions (NORTH, EAST, SOUTH, WEST) autour de (cx, cy)
+ * mènent à une case praticable par Pacman (ni WALL ni DOOR, téléportations incluses).
+ * Permet d'identifier les culs-de-sac (degre <= 1) et les carrefours (degre >= 3).
+ *
+ * @param map   La carte du jeu (tableau 2D de caractères).
+ * @param cx    Abscisse de la case évaluée.
+ * @param cy    Ordonnée de la case évaluée.
+ * @param xmax  Largeur de la carte (xsize).
+ * @param ymax  Hauteur de la carte (ysize).
+ * @return Nombre de sorties praticables autour de (cx, cy) dans [0, 4].
+ */
+static int count_walkable_neighbors(char **map, int cx, int cy, int xmax, int ymax) {
+  int degre = 0;
+  for (int i = 0; i < 4; i++) {
+    int nx, ny;
+    get_next_position(cx, cy, xmax, ymax,(direction) i, &nx, &ny);
+    if (is_walkable(map, nx, ny)) {
+      degre++;
+    }
+  }
+  return degre;
+}
+
+/**
+ * @brief Exécute un parcours en largeur (BFS) depuis la position de Pacman.
+ *
+ * @details Stratégie de résolution :
+ * Calcule en une passe les distances minimales D_P(y, x) et la première direction
+ * prise depuis (px, py) sur le graphe de Pacman G_P (sans WALL ni DOOR).
+ * Si dist_ghost est fourni (non NULL) avec safety_margin >= 0, n'explore que les
+ * cases respectant D_P + safety_margin <= D_F (zone connexe sûre de Voronoï).
+ *
+ * @param map            Carte ASCII (ou NULL pour tester la praticabilité via weight_map).
+ * @param weight_map     Matrice des poids (utilisée si map vaut NULL).
+ * @param xmax           Largeur de la carte (xsize).
+ * @param ymax           Hauteur de la carte (ysize).
+ * @param px             Abscisse actuelle de Pacman.
+ * @param py             Ordonnée actuelle de Pacman.
+ * @param dist_ghost     Matrice D_F[y][x] (ou NULL pour un BFS sans contrainte fantôme).
+ * @param safety_margin  Marge de sécurité par rapport aux fantômes.
+ * @return Structure bfs_map contenant les matrices dist et first_dir (valid = true si OK).
+ */
+static bfs_map run_pacman_bfs(
+    char **map,
+    int **weight_map,
+    int xmax,
+    int ymax,
+    int px,
+    int py,
+    int **dist_ghost,
+    int safety_margin)
+{
+  bfs_map res = {.dist = NULL, .first_dir = NULL, .valid = false};
+
+  bool start_ok = (px >= 0 && px < xmax && py >= 0 && py < ymax) &&
+                  ((map != NULL) ? is_walkable(map, px, py)
+                                 : (weight_map != NULL && weight_map[py][px] != -1));
+
+  if (start_ok)
+  {
+    int **dist_pac = create_int_grid(xmax, ymax, INT_MAX);
+    int **first_dir = create_int_grid(xmax, ymax, -1);
+    point *queue = malloc((size_t)xmax * (size_t)ymax * sizeof(point));
+
+    if (dist_pac != NULL && first_dir != NULL && queue != NULL)
+    {
+      int head = 0;
+      int tail = 0;
+
+      // Initialisation à 1 source : la position actuelle de Pacman
+      dist_pac[py][px] = 0;
+      queue[tail].x = px;
+      queue[tail].y = py;
+      tail++;
+
+      while (head < tail)
+      {
+        point curr = queue[head];
+        head++;
+
+        for (int dir = 0; dir < 4; dir++)
+        {
+          int nx = 0;
+          int ny = 0;
+          get_next_position(curr.x, curr.y, xmax, ymax, (direction)dir, &nx, &ny);
+
+          bool walkable = (map != NULL) ? is_walkable(map, nx, ny)
+                                        : (weight_map != NULL && weight_map[ny][nx] != -1);
+
+          if (walkable && dist_pac[ny][nx] == INT_MAX)
+          {
+            int next_dist = dist_pac[curr.y][curr.x] + 1;
+
+            // Filtre optionnel de sécurité face aux fantômes
+            if (dist_ghost == NULL || next_dist + safety_margin <= dist_ghost[ny][nx])
+            {
+              dist_pac[ny][nx] = next_dist;
+
+              // Propagation de la première direction prise depuis (px, py)
+              if (curr.x == px && curr.y == py)
+              {
+                first_dir[ny][nx] = dir;
+              }
+              else
+              {
+                first_dir[ny][nx] = first_dir[curr.y][curr.x];
+              }
+
+              queue[tail].x = nx;
+              queue[tail].y = ny;
+              tail++;
+            }
+          }
+        }
+      }
+
+      free(queue);
+      res.dist = dist_pac;
+      res.first_dir = first_dir;
+      res.valid = true;
+    }
+    else
+    {
+      free(queue);
+      free_int_grid(first_dir, ymax);
+      free_int_grid(dist_pac, ymax);
+    }
+  }
+
+  return res;
+}
+
+/**
+ * @brief Détermine la meilleure direction de fuite par BFS contraint (Diagramme de Voronoï).
+ *
+ * @details Stratégie de résolution :
+ * Lance run_pacman_bfs depuis (px, py) sur le graphe G_P avec la contrainte
+ * D_P + safety_margin <= D_F pour construire la zone connexe sûre S.
+ * Priorise une énergie 'O' présente dans S ; sinon choisit la case de S maximisant
+ * une fonction d'utilité combinant distance aux fantômes, carrefours (anti cul-de-sac)
+ * et poids des cases inexplorées (weight_map). En dernier recours (encerclé), choisit
+ * le voisin immédiat praticable maximisant dist_ghost.
+ *
+ * @param map            La carte du jeu (tableau 2D de caractères).
+ * @param xmax           Largeur de la carte (xsize).
+ * @param ymax           Hauteur de la carte (ysize).
+ * @param px             Abscisse actuelle de Pacman.
+ * @param py             Ordonnée actuelle de Pacman.
+ * @param dist_ghost     Matrice des distances minimales aux fantômes D_F[y][x].
+ * @param weight_map     Matrice des poids de la carte ('.', 'O', murs = -1).
+ * @param energies       Tableau des positions des énergies 'O'.
+ * @param nb_energies    Nombre d'énergies trouvées dans energies.
+ * @param safety_margin  Marge de sécurité delta (>= 1) par rapport aux fantômes.
+ * @return Direction de fuite choisie parmi NORTH, EAST, SOUTH, WEST.
+ */
+static direction find_escape_direction(
+    char **map,
+    int xmax,
+    int ymax,
+    int px,
+    int py,
+    int **dist_ghost,
+    int **weight_map,
+    const object energies[],
+    int nb_energies,
+    int safety_margin)
+{
+  direction best_dir = NORTH;
+  int fallback_best_ghost_dist = -1;
+
+  if (map != NULL && px >= 0 && px < xmax && py >= 0 && py < ymax)
+  {
+    // Plan B immédiat : voisin praticable le plus éloigné des fantômes
+    for (int dir = 0; dir < 4; dir++)
+    {
+      int nx = 0;
+      int ny = 0;
+      get_next_position(px, py, xmax, ymax, (direction)dir, &nx, &ny);
+
+      if (is_walkable(map, nx, ny))
+      {
+        int gdist = (dist_ghost != NULL) ? dist_ghost[ny][nx] : 0;
+        if (fallback_best_ghost_dist == -1 || gdist > fallback_best_ghost_dist)
+        {
+          fallback_best_ghost_dist = gdist;
+          best_dir = (direction)dir;
+        }
+      }
+    }
+
+    // Construction de la zone sûre S par BFS contraint
+    bfs_map bfs = run_pacman_bfs(map, weight_map, xmax, ymax, px, py, dist_ghost, safety_margin);
+    if (bfs.valid)
+    {
+      bool has_safe_cell = false;
+      int best_score = 0;
+
+      for (int cy = 0; cy < ymax; cy++)
+      {
+        for (int cx = 0; cx < xmax; cx++)
+        {
+          int d_pac = bfs.dist[cy][cx];
+          if (d_pac > 0 && d_pac != INT_MAX && bfs.first_dir[cy][cx] != -1)
+          {
+            // Évaluation stratégique : éloignement + carrefour - cul-de-sac + points
+            int gdist = (dist_ghost != NULL && dist_ghost[cy][cx] != INT_MAX)
+                            ? dist_ghost[cy][cx]
+                            : (xmax + ymax);
+            int deg = count_walkable_neighbors(map, cx, cy, xmax, ymax);
+            int w = (weight_map != NULL && weight_map[cy][cx] > 0) ? weight_map[cy][cx] : 0;
+
+            int score = 10 * gdist - 2 * d_pac + w;
+            if (deg >= 3)
+            {
+              score += 25; // Bonus carrefour : plusieurs sorties disponibles
+            }
+            else if (deg <= 1)
+            {
+              score -= 40; // Malus cul-de-sac : éviter les impasses
+            }
+
+            if (!has_safe_cell || score > best_score)
+            {
+              best_score = score;
+              best_dir = (direction)bfs.first_dir[cy][cx];
+              has_safe_cell = true;
+            }
+          }
+        }
+      }
+
+      // Priorité offensive : si une énergie 'O' est atteignable en sécurité, on fonce dessus
+      int best_energy_dist = INT_MAX;
+      for (int i = 0; energies != NULL && i < nb_energies; i++)
+      {
+        if (energies[i].present)
+        {
+          int ex = energies[i].x;
+          int ey = energies[i].y;
+          if (ex >= 0 && ex < xmax && ey >= 0 && ey < ymax &&
+              bfs.dist[ey][ex] < best_energy_dist && bfs.first_dir[ey][ex] != -1)
+          {
+            best_energy_dist = bfs.dist[ey][ex];
+            best_dir = (direction)bfs.first_dir[ey][ex];
+          }
+        }
+      }
+
+      free_int_grid(bfs.first_dir, ymax);
+      free_int_grid(bfs.dist, ymax);
+    }
+  }
+
+  return best_dir;
+}
+/**
+ * @brief Recherche la direction pour chasser un fantôme en mode énergie par BFS.
+ *
+ * @details Stratégie de résolution :
+ * Lorsque Pacman est en mode énergie, lance run_pacman_bfs depuis (px, py) sur G_P
+ * pour calculer la distance réelle D_P vers chaque fantôme présent. Cible le fantôme
+ * le plus proche atteignable avec une marge de sécurité avant l'expiration de
+ * remaining_energy_rounds, et écrit la première direction à suivre dans *out_dir.
+ *
+ * @param map                      La carte du jeu (tableau 2D de caractères).
+ * @param xmax                     Largeur de la carte (xsize).
+ * @param ymax                     Hauteur de la carte (ysize).
+ * @param px                       Abscisse actuelle de Pacman.
+ * @param py                       Ordonnée actuelle de Pacman.
+ * @param ghosts                   Tableau des fantômes localisés.
+ * @param nb_ghosts                Nombre de fantômes dans le tableau.
+ * @param remaining_energy_rounds  Nombre de tours restants en mode énergie.
+ * @param[out] out_dir             Direction vers le fantôme ciblé si trouvé.
+ * @return true si un fantôme atteignable à temps a été ciblé, false sinon.
+ */
+static bool find_chase_direction(
+    char **map,
+    int xmax,
+    int ymax,
+    int px,
+    int py,
+    const object ghosts[],
+    int nb_ghosts,
+    int remaining_energy_rounds,
+    direction *out_dir)
+{
+  bool res = false;
+
+  if (map != NULL && ghosts != NULL && out_dir != NULL && remaining_energy_rounds > 0)
+  {
+    bfs_map bfs = run_pacman_bfs(map, NULL, xmax, ymax, px, py, NULL, 0);
+    if (bfs.valid)
+    {
+      int best_ghost_dist = INT_MAX;
+
+      for (int i = 0; i < nb_ghosts; i++)
+      {
+        if (ghosts[i].present)
+        {
+          int gx = ghosts[i].x;
+          int gy = ghosts[i].y;
+
+          if (gx >= 0 && gx < xmax && gy >= 0 && gy < ymax)
+          {
+            int d_ghost = bfs.dist[gy][gx];
+            if (d_ghost != INT_MAX && bfs.first_dir[gy][gx] != -1 &&
+                d_ghost * 2 <= remaining_energy_rounds && d_ghost < best_ghost_dist)
+            {
+              best_ghost_dist = d_ghost;
+              *out_dir = (direction)bfs.first_dir[gy][gx];
+              res = true;
+            }
+          }
+        }
+      }
+
+      free_int_grid(bfs.first_dir, ymax);
+      free_int_grid(bfs.dist, ymax);
+    }
+  }
+
+  return res;
+}
+
+/**
+ * @brief Recherche la direction vers la case inexplorée la plus intéressante par BFS.
+ *
+ * @details Stratégie de résolution :
+ * En l'absence de danger immédiat, parcourt le graphe G_P depuis (px, py) via
+ * run_pacman_bfs (cases où weight_map != -1 et D_P + 1 <= D_F) pour trouver la
+ * case non explorée (weight_map > 0) de meilleur rapport poids / distance.
+ *
+ * @param xmax        Largeur de la carte (xsize).
+ * @param ymax        Hauteur de la carte (ysize).
+ * @param px          Abscisse actuelle de Pacman.
+ * @param py          Ordonnée actuelle de Pacman.
+ * @param weight_map  Matrice des poids de la carte ('.' -> VIRGIN_PATH_SCORE, murs = -1).
+ * @param dist_ghost  Matrice des distances minimales aux fantômes D_F[y][x].
+ * @param[out] out_dir Direction retenue pour l'exploration.
+ * @return true si une cible d'exploration a été trouvée, false sinon.
+ */
+static bool find_explore_direction(
+    int xmax,
+    int ymax,
+    int px,
+    int py,
+    int **weight_map,
+    int **dist_ghost,
+    direction *out_dir)
+{
+  bool res = false;
+
+  if (weight_map != NULL && out_dir != NULL)
+  {
+    bfs_map bfs = run_pacman_bfs(NULL, weight_map, xmax, ymax, px, py, dist_ghost, 1);
+    if (bfs.valid)
+    {
+      int best_weight = 0;
+      int best_dist = 1;
+
+      for (int cy = 0; cy < ymax; cy++)
+      {
+        for (int cx = 0; cx < xmax; cx++)
+        {
+          int d_pac = bfs.dist[cy][cx];
+          if (d_pac > 0 && d_pac != INT_MAX &&
+              bfs.first_dir[cy][cx] != -1 && weight_map[cy][cx] > 0)
+          {
+            long new_score = (long)weight_map[cy][cx] * (long)best_dist;
+            long cur_score = (long)best_weight * (long)d_pac;
+
+            if (!res || new_score > cur_score || (new_score == cur_score && d_pac < best_dist))
+            {
+              best_weight = weight_map[cy][cx];
+              best_dist = d_pac;
+              *out_dir = (direction)bfs.first_dir[cy][cx];
+              res = true;
+            }
+          }
+        }
+      }
+
+      free_int_grid(bfs.first_dir, ymax);
+      free_int_grid(bfs.dist, ymax);
+    }
+  }
+
+  return res;
 }
