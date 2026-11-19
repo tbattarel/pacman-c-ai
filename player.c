@@ -36,6 +36,13 @@ typedef struct point
   int y;
 } point;
 
+typedef struct bfs_map
+{
+  int **dist;
+  int **first_dir;
+  bool valid;
+} bfs_map;
+
 // put the prototypes of your additional functions/procedures below
 // Using static functions because they are only used within this file
 static void directionprinter(direction d);
@@ -62,6 +69,16 @@ static int **compute_ghost_distances(char **map, int xmax, int ymax, const objec
 
 
 static int count_walkable_neighbors(char **map, int cx, int cy, int xmax, int ymax);
+
+static bfs_map run_pacman_bfs(
+    char **map,
+    int **weight_map,
+    int xmax,
+    int ymax,
+    int px,
+    int py,
+    int **dist_ghost,
+    int safety_margin);
 //
 // static direction find_escape_direction(
 //     char **map,
@@ -678,6 +695,115 @@ static int count_walkable_neighbors(char **map, int cx, int cy, int xmax, int ym
   return degre;
 }
 
+/**
+ * @brief Exécute un parcours en largeur (BFS) depuis la position de Pacman.
+ *
+ * @details Stratégie de résolution :
+ * Calcule en une passe les distances minimales D_P(y, x) et la première direction
+ * prise depuis (px, py) sur le graphe de Pacman G_P (sans WALL ni DOOR).
+ * Si dist_ghost est fourni (non NULL) avec safety_margin >= 0, n'explore que les
+ * cases respectant D_P + safety_margin <= D_F (zone connexe sûre de Voronoï).
+ *
+ * @param map            Carte ASCII (ou NULL pour tester la praticabilité via weight_map).
+ * @param weight_map     Matrice des poids (utilisée si map vaut NULL).
+ * @param xmax           Largeur de la carte (xsize).
+ * @param ymax           Hauteur de la carte (ysize).
+ * @param px             Abscisse actuelle de Pacman.
+ * @param py             Ordonnée actuelle de Pacman.
+ * @param dist_ghost     Matrice D_F[y][x] (ou NULL pour un BFS sans contrainte fantôme).
+ * @param safety_margin  Marge de sécurité par rapport aux fantômes.
+ * @return Structure bfs_map contenant les matrices dist et first_dir (valid = true si OK).
+ */
+static bfs_map run_pacman_bfs(
+    char **map,
+    int **weight_map,
+    int xmax,
+    int ymax,
+    int px,
+    int py,
+    int **dist_ghost,
+    int safety_margin)
+{
+  bfs_map res = {.dist = NULL, .first_dir = NULL, .valid = false};
+
+  bool start_ok = (px >= 0 && px < xmax && py >= 0 && py < ymax) &&
+                  ((map != NULL) ? is_walkable(map, px, py)
+                                 : (weight_map != NULL && weight_map[py][px] != -1));
+
+  if (start_ok)
+  {
+    int **dist_pac = create_int_grid(xmax, ymax, INT_MAX);
+    int **first_dir = create_int_grid(xmax, ymax, -1);
+    point *queue = malloc((size_t)xmax * (size_t)ymax * sizeof(point));
+
+    if (dist_pac != NULL && first_dir != NULL && queue != NULL)
+    {
+      int head = 0;
+      int tail = 0;
+
+      // Initialisation à 1 source : la position actuelle de Pacman
+      dist_pac[py][px] = 0;
+      queue[tail].x = px;
+      queue[tail].y = py;
+      tail++;
+
+      while (head < tail)
+      {
+        point curr = queue[head];
+        head++;
+
+        for (int dir = 0; dir < 4; dir++)
+        {
+          int nx = 0;
+          int ny = 0;
+          get_next_position(curr.x, curr.y, xmax, ymax, (direction)dir, &nx, &ny);
+
+          bool walkable = (map != NULL) ? is_walkable(map, nx, ny)
+                                        : (weight_map != NULL && weight_map[ny][nx] != -1);
+
+          if (walkable && dist_pac[ny][nx] == INT_MAX)
+          {
+            int next_dist = dist_pac[curr.y][curr.x] + 1;
+
+            // Filtre optionnel de sécurité face aux fantômes
+            if (dist_ghost == NULL || next_dist + safety_margin <= dist_ghost[ny][nx])
+            {
+              dist_pac[ny][nx] = next_dist;
+
+              // Propagation de la première direction prise depuis (px, py)
+              if (curr.x == px && curr.y == py)
+              {
+                first_dir[ny][nx] = dir;
+              }
+              else
+              {
+                first_dir[ny][nx] = first_dir[curr.y][curr.x];
+              }
+
+              queue[tail].x = nx;
+              queue[tail].y = ny;
+              tail++;
+            }
+          }
+        }
+      }
+
+      free(queue);
+      res.dist = dist_pac;
+      res.first_dir = first_dir;
+      res.valid = true;
+    }
+    else
+    {
+      free(queue);
+      free_int_grid(first_dir, ymax);
+      free_int_grid(dist_pac, ymax);
+    }
+  }
+
+  return res;
+}
+
 // /**
 //  * @brief Détermine la meilleure direction de fuite par BFS contraint (Diagramm Voronoï).
 //  *
@@ -751,10 +877,9 @@ static int count_walkable_neighbors(char **map, int cx, int cy, int xmax, int ym
  * @brief Recherche la direction vers la case inexplorée la plus intéressante par BFS.
  *
  * @details Stratégie de résolution :
- * En l'absence de danger immédiat, parcourt le graphe G_P depuis (px, py) par BFS
- * (cases où weight_map != -1) pour trouver la case non explorée (weight_map > 0)
- * la plus proche ou de meilleur rapport poids / distance tout en évitant les zones
- * trop proches d'un fantôme (dist_ghost).
+ * En l'absence de danger immédiat, parcourt le graphe G_P depuis (px, py) via
+ * run_pacman_bfs (cases où weight_map != -1 et D_P + 1 <= D_F) pour trouver la
+ * case non explorée (weight_map > 0) de meilleur rapport poids / distance.
  *
  * @param xmax        Largeur de la carte (xsize).
  * @param ymax        Hauteur de la carte (ysize).
@@ -776,92 +901,39 @@ static bool find_explore_direction(
 {
   bool res = false;
 
-  // Vérification de la validité des pointeurs et de la position de départ
-  if (weight_map != NULL && out_dir != NULL &&
-      px >= 0 && px < xmax && py >= 0 && py < ymax &&
-      weight_map[py][px] != -1)
+  if (weight_map != NULL && out_dir != NULL)
   {
-    // Matrice des distances depuis Pacman (INT_MAX = non visité)
-    int **dist_pac = create_int_grid(xmax, ymax, INT_MAX);
-    // Matrice mémorisant le premier mouvement pris depuis (px, py) (-1 = aucun)
-    int **first_dir = create_int_grid(xmax, ymax, -1);
-    // File FIFO pour le parcours en largeur (au plus xmax * ymax cases)
-    point *queue = malloc((size_t)xmax * (size_t)ymax * sizeof(point));
-
-    if (dist_pac != NULL && first_dir != NULL && queue != NULL)
+    bfs_map bfs = run_pacman_bfs(NULL, weight_map, xmax, ymax, px, py, dist_ghost, 1);
+    if (bfs.valid)
     {
-      int head = 0; // Indice de lecture dans la file
-      int tail = 0; // Indice d'écriture dans la file
+      int best_weight = 0;
+      int best_dist = 1;
 
-      int best_weight = 0; // Poids de la meilleure cible trouvée
-      int best_dist = 1;   // Distance de la meilleure cible trouvée
-
-      // Initialisation du BFS à 1 source : la position actuelle de Pacman
-      dist_pac[py][px] = 0;
-      queue[tail].x = px;
-      queue[tail].y = py;
-      tail++;
-
-      // Parcours en largeur tant qu'il reste des cases à explorer dans la file
-      while (head < tail)
+      for (int cy = 0; cy < ymax; cy++)
       {
-        point curr = queue[head];
-        head++;
-
-        // Exploration des 4 voisins : NORTH(0), EAST(1), SOUTH(2), WEST(3)
-        for (int dir = 0; dir < 4; dir++)
+        for (int cx = 0; cx < xmax; cx++)
         {
-          int nx = 0;
-          int ny = 0;
-          get_next_position(curr.x, curr.y, xmax, ymax, (direction)dir, &nx, &ny);
-
-          // Case franchissable (ni WALL ni DOOR dans weight_map) et non encore visitée
-          if (weight_map[ny][nx] != -1 && dist_pac[ny][nx] == INT_MAX)
+          int d_pac = bfs.dist[cy][cx];
+          if (d_pac > 0 && d_pac != INT_MAX &&
+              bfs.first_dir[cy][cx] != -1 && weight_map[cy][cx] > 0)
           {
-            int next_dist = dist_pac[curr.y][curr.x] + 1;
+            long new_score = (long)weight_map[cy][cx] * (long)best_dist;
+            long cur_score = (long)best_weight * (long)d_pac;
 
-            // Prudence : on ne passe que si Pacman arrive strictement avant tout fantôme
-            bool safe = (dist_ghost == NULL || next_dist < dist_ghost[ny][nx]);
-            if (safe)
+            if (!res || new_score > cur_score || (new_score == cur_score && d_pac < best_dist))
             {
-              dist_pac[ny][nx] = next_dist;
-
-              // Propagation de la première direction prise depuis (px, py)
-              if (curr.x == px && curr.y == py)
-              {
-                first_dir[ny][nx] = dir;
-              }
-              else
-              {
-                first_dir[ny][nx] = first_dir[curr.y][curr.x];
-              }
-
-              // Si la case rapporte des points ('.' ou 'O'), on compare son ratio poids / distance
-              if (weight_map[ny][nx] > 0)
-              {
-                if (!res || (long)weight_map[ny][nx] * (long)best_dist > (long)best_weight * (long)next_dist)
-                {
-                  best_weight = weight_map[ny][nx];
-                  best_dist = next_dist;
-                  *out_dir = (direction)first_dir[ny][nx];
-                  res = true;
-                }
-              }
-
-              // Ajout du voisin en fin de file pour continuer la propagation
-              queue[tail].x = nx;
-              queue[tail].y = ny;
-              tail++;
+              best_weight = weight_map[cy][cx];
+              best_dist = d_pac;
+              *out_dir = (direction)bfs.first_dir[cy][cx];
+              res = true;
             }
           }
         }
       }
-    }
 
-    // Libération systématique des structures temporaires (free_* ignore NULL)
-    free(queue);
-    free_int_grid(first_dir, ymax);
-    free_int_grid(dist_pac, ymax);
+      free_int_grid(bfs.first_dir, ymax);
+      free_int_grid(bfs.dist, ymax);
+    }
   }
 
   return res;
