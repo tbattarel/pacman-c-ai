@@ -124,12 +124,11 @@ direction pacman(
     int remainingenergymoderounds // number of remaining rounds in energy mode, if energy mode is true
 )
 {
-  direction d;        // the direction to return
-  bool north = false; // indicate whether pacman can go north; no by default
-  bool east = false;  // indicate whether pacman can go east; no by default
-  bool south = false; // indicate whether pacman can go south; no by default
-  bool west = false;  // indicate whether pacman can go west; no by default
-  bool ok = false;    // turn true when a valid direction is randomly chosen
+  direction d = NORTH; // the direction to return
+  bool north = false;  // indicate whether pacman can go north; no by default
+  bool east = false;   // indicate whether pacman can go east; no by default
+  bool south = false;  // indicate whether pacman can go south; no by default
+  bool west = false;   // indicate whether pacman can go west; no by default
 
   // Recherche des entités uniques via object_coordinates (structures sur la pile)
   object blinky, inky, pynky, clyde;
@@ -273,27 +272,34 @@ direction pacman(
 
 
 
-  if (!find_explore_direction(xsize, ysize, x, y, weight_map, dist_ghost, &d))
+  // Décision stratégique : Chasse (si énergie) -> Fuite (si danger) -> Exploration -> Repli sûr
+  const int danger_radius = 6;
+  bool decision_made = false;
+
+  if (energy)
   {
-    // Repli aléatoire valide si aucune cible sûre n'a été trouvée
-    do
-    {
-      d = rand() % 4;
-      if ((d == NORTH && north) || (d == EAST && east) || (d == SOUTH && south) || (d == WEST && west))
-        ok = true;
-    } while (!ok);
+    decision_made = find_chase_direction(
+        map, xsize, ysize, x, y, ghosts, 4, remainingenergymoderounds, &d);
   }
 
+  if (!decision_made && !energy && dist_ghost != NULL && dist_ghost[y][x] <= danger_radius)
+  {
+    d = find_escape_direction(
+        map, xsize, ysize, x, y, dist_ghost, weight_map, energies, nb_energies, 1);
+    decision_made = true;
+  }
 
+  if (!decision_made)
+  {
+    decision_made = find_explore_direction(
+        xsize, ysize, x, y, weight_map, dist_ghost, &d);
+  }
 
-
-  // guess a direction among the allowed four, until a valid choice is made
-  // do
-  // {
-  //   d = rand() % 4; // direction = enum compass that C maps NORTH to 0, EAST to 1,...
-  //   if ((d == NORTH && north) || (d == EAST && east) || (d == SOUTH && south) || (d == WEST && west))
-  //     ok = true;
-  // } while (!ok);
+  if (!decision_made)
+  {
+    d = find_escape_direction(
+        map, xsize, ysize, x, y, dist_ghost, weight_map, energies, nb_energies, 0);
+  }
 
   // debug
   if (DEBUG)
