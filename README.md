@@ -172,13 +172,6 @@ flowchart TD
 gcc -std=c99 -Wall player.c pacman.o -o pacman -lm
 ```
 
-### Avec CMake (ou CLion via `CMakeLists.txt`)
-
-```bash
-cmake -B build
-cmake --build build
-```
-
 ### Lancer une partie
 
 ```bash
