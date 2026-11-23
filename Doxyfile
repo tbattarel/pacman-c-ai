@@ -1,0 +1,44 @@
+# Configuration Doxygen pour le projet Pacman (ENSSAT - C99)
+
+PROJECT_NAME           = "Pacman AI - ENSSAT"
+PROJECT_BRIEF          = "Intelligence Artificielle pour Pacman en langage C"
+OUTPUT_DIRECTORY       = docs
+OUTPUT_LANGUAGE        = French
+
+# Optimisation et extraction complète pour un fichier C avec fonctions static
+OPTIMIZE_OUTPUT_FOR_C  = YES
+EXTRACT_ALL            = YES
+EXTRACT_STATIC         = YES
+EXTRACT_LOCAL_CLASSES  = YES
+
+# Fichiers sources du projet (exclut build/, cmake-build-*, docs/)
+INPUT                  = player.c player.h pacman_dec.h pacman_def.h
+FILE_PATTERNS          = *.c *.h
+RECURSIVE              = NO
+
+# Navigation web HTML complète (sans LaTeX)
+GENERATE_HTML          = YES
+HTML_OUTPUT            = html
+GENERATE_TREEVIEW      = YES
+HTML_DYNAMIC_SECTIONS  = YES
+SOURCE_BROWSER         = YES
+INLINE_SOURCES         = NO
+STRIP_CODE_COMMENTS    = NO
+REFERENCED_BY_RELATION = YES
+REFERENCES_RELATION    = YES
+SEARCHENGINE           = YES
+GENERATE_LATEX         = NO
+
+# Diagrammes (sans Graphviz dot)
+HAVE_DOT               = NO
+CLASS_GRAPH            = YES
+COLLABORATION_GRAPH    = YES
+CALL_GRAPH             = NO
+CALLER_GRAPH           = NO
+
+# Encodage UTF-8 et journaux
+INPUT_ENCODING         = UTF-8
+QUIET                  = NO
+WARNINGS               = YES
+WARN_IF_UNDOCUMENTED   = YES
+WARN_NO_PARAMDOC       = YES
