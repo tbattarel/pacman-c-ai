@@ -30,11 +30,15 @@ SEARCHENGINE           = YES
 GENERATE_LATEX         = NO
 
 # Diagrammes (sans Graphviz dot)
-HAVE_DOT               = NO
+HAVE_DOT               = YES
 CLASS_GRAPH            = YES
 COLLABORATION_GRAPH    = YES
-CALL_GRAPH             = NO
-CALLER_GRAPH           = NO
+CALL_GRAPH             = YES
+CALLER_GRAPH           = YES
+INCLUDE_GRAPH          = YES
+INCLUDED_BY_GRAPH      = YES
+DOT_IMAGE_FORMAT       = svg
+INTERACTIVE_SVG        = YES
 
 # Encodage UTF-8 et journaux
 INPUT_ENCODING         = UTF-8
