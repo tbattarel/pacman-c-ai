@@ -22,6 +22,7 @@
 const char *student_name = "BATTAREL Tao";
 
 #define MAX_ENERGIES 32
+#define NB_FANTOMES 4
 
 typedef struct object
 {
@@ -246,8 +247,8 @@ direction pacman(
     }
   }
 
-  object ghosts[4] = {blinky, inky, pynky, clyde};
-  int **dist_ghost = compute_ghost_distances(map, xsize, ysize, ghosts, 4);
+  object ghosts[NB_FANTOMES] = {blinky, inky, pynky, clyde};
+  int **dist_ghost = compute_ghost_distances(map, xsize, ysize, ghosts, NB_FANTOMES);
 
   if (DEBUG && dist_ghost != NULL)
   {
@@ -273,13 +274,13 @@ direction pacman(
 
 
   // Décision stratégique : Chasse (si énergie) -> Fuite (si danger) -> Exploration -> Repli sûr
-  const int danger_radius = 6;
+  const int danger_radius = 6; // We can improve by a test program who run several time the program and analyze the results
   bool decision_made = false;
 
   if (energy)
   {
     decision_made = find_chase_direction(
-        map, xsize, ysize, x, y, ghosts, 4, remainingenergymoderounds, &d);
+        map, xsize, ysize, x, y, ghosts, NB_FANTOMES, remainingenergymoderounds, &d);
   }
 
   if (!decision_made && !energy && dist_ghost != NULL && dist_ghost[y][x] <= danger_radius)
