@@ -4,6 +4,8 @@ L'objectif est de coder le « cerveau » de Pacman dans [`player.c`](player.c) e
 
 Au lieu d'un déplacement aléatoire, l'IA modélise le labyrinthe (y compris les téléportations sur les bords) sous forme de graphes et s'appuie sur plusieurs **parcours en largeur (BFS)** ainsi que sur une **analyse topologique en 2-core** pour chasser, fuir, éviter les impasses ou explorer efficacement.
 
+**Dépôt GitLab :** [https://gitlab.enssat.fr/tbattarel/pacman_c](https://gitlab.enssat.fr/tbattarel/pacman_c)
+
 ---
 
 ## Structure du projet
@@ -187,9 +189,11 @@ flowchart TD
 
 ## Compiler et exécuter
 
-### Avec GCC directement (Linux / WSL)
+### Cloner le dépôt et compiler avec GCC (Linux / WSL)
 
 ```bash
+git clone https://gitlab.enssat.fr/tbattarel/pacman_c.git
+cd pacman_c
 gcc -std=c99 -Wall player.c pacman.o -o pacman -lm
 ```
 
