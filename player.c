@@ -61,6 +61,8 @@ static void get_next_position(int x, int y, int xsize, int ysize, direction d, i
 
 static bool is_walkable(char **map, int x, int y);
 
+static bool is_opposite_direction(direction d, direction lastdirection);
+
 static void object_coordinates(char **map, char caract, int xmax, int ymax, object *entity);
 
 static int **create_weight_map(char **map, int xmax, int ymax);
@@ -114,14 +116,19 @@ static bool find_chase_direction(
     const object ghosts[],
     int nb_ghosts,
     int remaining_energy_rounds,
+    direction lastdirection,
     direction *out_dir);
 static bool find_explore_direction(
+    char **map,
     int xmax,
     int ymax,
     int px,
     int py,
     int **weight_map,
     int **dist_ghost,
+    const dead_end_map *dead_ends,
+    int danger_radius,
+    direction lastdirection,
     direction *out_dir);
 
 
@@ -302,7 +309,7 @@ direction pacman(
   if (energy)
   {
     decision_made = find_chase_direction(
-        map, xsize, ysize, x, y, ghosts, NB_FANTOMES, remainingenergymoderounds, &d);
+        map, xsize, ysize, x, y, ghosts, NB_FANTOMES, remainingenergymoderounds, lastdirection, &d);
   }
 
   if (!decision_made && !energy && dist_ghost != NULL && dist_ghost[y][x] <= danger_radius)
@@ -315,7 +322,8 @@ direction pacman(
   if (!decision_made)
   {
     decision_made = find_explore_direction(
-        xsize, ysize, x, y, weight_map, dist_ghost, &d);
+        map, xsize, ysize, x, y, weight_map, dist_ghost, &dead_ends,
+        danger_radius, lastdirection, &d);
   }
 
   if (!decision_made)
@@ -420,6 +428,32 @@ static void get_next_position(int x, int y, int xsize, int ysize, direction d, i
 static bool is_walkable(char **map, int x, int y) {
   // Pacman perd immédiatement s'il touche un mur ou la porte des fantômes
   return (map[y][x] != WALL && map[y][x] != DOOR);
+}
+
+/**
+ * @brief Indique si une direction correspond à un demi-tour par rapport au coup précédent.
+ *
+ * @details Stratégie de résolution :
+ * Vérifie d'abord que lastdirection est valide (entre NORTH=0 et WEST=3, car le moteur
+ * passe -1 au tout premier tour). Compare ensuite d à l'opposé (lastdirection + 2) % 4
+ * selon l'ordre cyclique de l'énumération compass.
+ *
+ * @param d              Direction candidate à tester.
+ * @param lastdirection  Dernière direction jouée par Pacman (-1 au tour 0).
+ * @return true si d inverse exactement lastdirection, false sinon.
+ */
+static bool is_opposite_direction(direction d, direction lastdirection)
+{
+  int last = (int)lastdirection;
+
+  // Au premier tour (lastdirection == -1), aucun demi-tour n'est possible
+  if (last < 0 || last > 3)
+  {
+    return false;
+  }
+
+  // NORTH(0)<->SOUTH(2) et EAST(1)<->WEST(3) diffèrent de 2 modulo 4
+  return ((int)d == ((last + 2) % 4));
 }
 
 
@@ -1217,8 +1251,10 @@ static direction find_escape_direction(
  * @details Stratégie de résolution :
  * Lorsque Pacman est en mode énergie, lance run_pacman_bfs depuis (px, py) sur G_P
  * pour calculer la distance réelle D_P vers chaque fantôme présent. Cible le fantôme
- * le plus proche atteignable avec une marge de sécurité avant l'expiration de
- * remaining_energy_rounds, et écrit la première direction à suivre dans *out_dir.
+ * le plus proche atteignable avec une marge avant l'expiration de l'énergie (et dans
+ * un rayon maximal de 6 cases afin de ne pas traverser toute la carte au risque de se
+ * retrouver vulnérable près de l'enclos à la fin de l'effet). En cas d'égalité, évite
+ * les demi-tours grâce à lastdirection.
  *
  * @param map                      La carte du jeu (tableau 2D de caractères).
  * @param xmax                     Largeur de la carte (xsize).
@@ -1228,6 +1264,7 @@ static direction find_escape_direction(
  * @param ghosts                   Tableau des fantômes localisés.
  * @param nb_ghosts                Nombre de fantômes dans le tableau.
  * @param remaining_energy_rounds  Nombre de tours restants en mode énergie.
+ * @param lastdirection            Dernière direction jouée (pour départager les égalités).
  * @param[out] out_dir             Direction vers le fantôme ciblé si trouvé.
  * @return true si un fantôme atteignable à temps a été ciblé, false sinon.
  */
@@ -1240,16 +1277,19 @@ static bool find_chase_direction(
     const object ghosts[],
     int nb_ghosts,
     int remaining_energy_rounds,
+    direction lastdirection,
     direction *out_dir)
 {
   bool res = false;
 
   if (map != NULL && ghosts != NULL && out_dir != NULL && remaining_energy_rounds > 0)
   {
+    // BFS sans contrainte fantôme car Pacman est temporairement invincible
     bfs_map bfs = run_pacman_bfs(map, NULL, xmax, ymax, px, py, NULL, 0);
     if (bfs.valid)
     {
       int best_ghost_dist = INT_MAX;
+      bool best_is_rev = true;
 
       for (int i = 0; i < nb_ghosts; i++)
       {
@@ -1261,12 +1301,23 @@ static bool find_chase_direction(
           if (gx >= 0 && gx < xmax && gy >= 0 && gy < ymax)
           {
             int d_ghost = bfs.dist[gy][gx];
-            if (d_ghost != INT_MAX && bfs.first_dir[gy][gx] != -1 &&
-                d_ghost * 2 <= remaining_energy_rounds && d_ghost < best_ghost_dist)
+            // Les fantômes avancent à demi-vitesse en mode énergie : marge de sécurité avant expiration
+            bool reachable_in_time = (d_ghost == 1 && remaining_energy_rounds >= 2) ||
+                                     (d_ghost >= 2 && d_ghost <= 6 && d_ghost * 2 + 2 <= remaining_energy_rounds);
+
+            if (d_ghost != INT_MAX && bfs.first_dir[gy][gx] != -1 && reachable_in_time)
             {
-              best_ghost_dist = d_ghost;
-              *out_dir = (direction)bfs.first_dir[gy][gx];
-              res = true;
+              direction cand = (direction)bfs.first_dir[gy][gx];
+              bool cand_rev = is_opposite_direction(cand, lastdirection);
+
+              // Préfère le fantôme le plus proche, puis celui qui évite un demi-tour
+              if (d_ghost < best_ghost_dist || (d_ghost == best_ghost_dist && best_is_rev && !cand_rev))
+              {
+                best_ghost_dist = d_ghost;
+                best_is_rev = cand_rev;
+                *out_dir = cand;
+                res = true;
+              }
             }
           }
         }
@@ -1284,55 +1335,125 @@ static bool find_chase_direction(
  * @brief Recherche la direction vers la case inexplorée la plus intéressante par BFS.
  *
  * @details Stratégie de résolution :
- * En l'absence de danger immédiat, parcourt le graphe G_P depuis (px, py) via
- * run_pacman_bfs (cases où weight_map != -1 et D_P + 1 <= D_F) pour trouver la
- * case non explorée (weight_map > 0) de meilleur rapport poids / distance.
+ * Parcourt le graphe G_P depuis (px, py) via run_pacman_bfs (avec contrainte
+ * D_P + 1 <= D_F lorsque dist_ghost est fourni) pour trouver la cible (weight_map > 0)
+ * de meilleur rapport poids / distance. Rejette les cibles situées dans une impasse
+ * si Pacman n'a pas le temps d'y entrer et d'en ressortir avant l'arrivée d'un fantôme
+ * à l'entrée du 2-core. Effectue deux passes : la passe 0 évite de pénétrer dans le
+ * danger_radius, la passe 1 sert de repli si aucune cible n'en est hors de portée.
  *
- * @param xmax        Largeur de la carte (xsize).
- * @param ymax        Hauteur de la carte (ysize).
- * @param px          Abscisse actuelle de Pacman.
- * @param py          Ordonnée actuelle de Pacman.
- * @param weight_map  Matrice des poids de la carte ('.' -> VIRGIN_PATH_SCORE, murs = -1).
- * @param dist_ghost  Matrice des distances minimales aux fantômes D_F[y][x].
- * @param[out] out_dir Direction retenue pour l'exploration.
+ * @param map            La carte du jeu (tableau 2D de caractères).
+ * @param xmax           Largeur de la carte (xsize).
+ * @param ymax           Hauteur de la carte (ysize).
+ * @param px             Abscisse actuelle de Pacman.
+ * @param py             Ordonnée actuelle de Pacman.
+ * @param weight_map     Matrice des poids de la carte ('.' -> VIRGIN_PATH_SCORE, murs = -1).
+ * @param dist_ghost     Matrice D_F[y][x], ou NULL en mode énergie.
+ * @param dead_ends      Analyse topologique des impasses (2-core) et de leur sortie.
+ * @param danger_radius  Rayon de danger autour des fantômes.
+ * @param lastdirection  Dernière direction jouée (pour départager les égalités).
+ * @param[out] out_dir   Direction retenue pour l'exploration.
  * @return true si une cible d'exploration a été trouvée, false sinon.
  */
 static bool find_explore_direction(
+    char **map,
     int xmax,
     int ymax,
     int px,
     int py,
     int **weight_map,
     int **dist_ghost,
+    const dead_end_map *dead_ends,
+    int danger_radius,
+    direction lastdirection,
     direction *out_dir)
 {
   bool res = false;
 
   if (weight_map != NULL && out_dir != NULL)
   {
-    bfs_map bfs = run_pacman_bfs(NULL, weight_map, xmax, ymax, px, py, dist_ghost, 1);
+    int margin = (dist_ghost != NULL) ? 1 : 0;
+    bfs_map bfs = run_pacman_bfs(map, weight_map, xmax, ymax, px, py, dist_ghost, margin);
     if (bfs.valid)
     {
-      int best_weight = 0;
-      int best_dist = 1;
-
-      for (int cy = 0; cy < ymax; cy++)
+      // Passe 0 : privilégie les cibles qui ne font pas entrer immédiatement dans danger_radius
+      // Passe 1 : autorise toute cible sûre si la passe 0 n'en a trouvé aucune
+      for (int pass = 0; pass < 2 && !res; pass++)
       {
-        for (int cx = 0; cx < xmax; cx++)
-        {
-          int d_pac = bfs.dist[cy][cx];
-          if (d_pac > 0 && d_pac != INT_MAX &&
-              bfs.first_dir[cy][cx] != -1 && weight_map[cy][cx] > 0)
-          {
-            long new_score = (long)weight_map[cy][cx] * (long)best_dist;
-            long cur_score = (long)best_weight * (long)d_pac;
+        int best_weight = 0;
+        int best_dist = 1;
+        bool best_is_rev = true;
+        int best_clearance = -1;
 
-            if (!res || new_score > cur_score || (new_score == cur_score && d_pac < best_dist))
+        for (int cy = 0; cy < ymax; cy++)
+        {
+          for (int cx = 0; cx < xmax; cx++)
+          {
+            int d_pac = bfs.dist[cy][cx];
+            int dir = bfs.first_dir[cy][cx];
+
+            if (d_pac > 0 && d_pac != INT_MAX && dir != -1 && weight_map[cy][cx] > 0)
             {
-              best_weight = weight_map[cy][cx];
-              best_dist = d_pac;
-              *out_dir = (direction)bfs.first_dir[cy][cx];
-              res = true;
+              // Vérification d'aller-retour dans les impasses : temps d'entrée + sortie <= D_F(entrée)
+              if (dist_ghost != NULL && dead_ends != NULL && dead_ends->valid &&
+                  dead_ends->exit_dist[cy][cx] > 0)
+              {
+                int mx = dead_ends->mouth_x[cy][cx];
+                int my = dead_ends->mouth_y[cy][cx];
+                if (mx >= 0 && my >= 0 && dist_ghost[my][mx] != INT_MAX &&
+                    d_pac + dead_ends->exit_dist[cy][cx] + 1 > dist_ghost[my][mx])
+                {
+                  continue;
+                }
+              }
+
+              // Évite en passe 0 de franchir volontairement la frontière danger_radius vers un fantôme
+              if (pass == 0 && dist_ghost != NULL && map != NULL)
+              {
+                int nx = 0;
+                int ny = 0;
+                get_next_position(px, py, xmax, ymax, (direction)dir, &nx, &ny);
+                if (dist_ghost[py][px] > danger_radius && dist_ghost[ny][nx] <= danger_radius)
+                {
+                  continue;
+                }
+              }
+
+              direction cand = (direction)dir;
+              bool cand_rev = is_opposite_direction(cand, lastdirection);
+              int clearance = (dist_ghost != NULL) ? dist_ghost[cy][cx] : 0;
+
+              // Comparaison exacte de weight / d_pac par produit en croix (sans flottants)
+              long new_score = (long)weight_map[cy][cx] * (long)best_dist;
+              long cur_score = (long)best_weight * (long)d_pac;
+
+              bool better = !res || (new_score > cur_score);
+              if (!better && new_score == cur_score)
+              {
+                // À ratio égal : distance la plus courte, puis continuité, puis plus grand dégagement
+                if (d_pac < best_dist)
+                {
+                  better = true;
+                }
+                else if (d_pac == best_dist && best_is_rev && !cand_rev)
+                {
+                  better = true;
+                }
+                else if (d_pac == best_dist && best_is_rev == cand_rev && clearance > best_clearance)
+                {
+                  better = true;
+                }
+              }
+
+              if (better)
+              {
+                best_weight = weight_map[cy][cx];
+                best_dist = d_pac;
+                best_is_rev = cand_rev;
+                best_clearance = clearance;
+                *out_dir = cand;
+                res = true;
+              }
             }
           }
         }
