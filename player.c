@@ -137,8 +137,32 @@ static bool find_explore_direction(
 
 
 
-// change the pacman function below to build your own player
-// your new pacman function can use as many additional functions/procedures as needed; put the code of these functions/procedures *AFTER* the pacman function
+/**
+ * @brief Fonction principale de prise de décision appelée à chaque tour par le moteur.
+ *
+ * @details Stratégie de résolution :
+ * Reconstruit l'état courant à partir de map sans conserver de variable globale entre
+ * appels : localise les 4 fantômes et les boules d'énergie 'O', puis génère la carte
+ * des poids (weight_map), la matrice des distances aux fantômes (dist_ghost), l'analyse
+ * topologique des impasses (dead_ends) et les distances aux cibles (dist_dot).
+ * Applique ensuite une cascade de décisions hiérarchisée :
+ * 1) Chasser un fantôme proche si Pacman est en mode énergie et a le temps de l'atteindre ;
+ * 2) Fuir par Voronoï (marge 1 et 2, accès 2-core, anti-oscillation) si un fantôme est
+ *    dans danger_radius (ou <= 3 en fin de mode énergie avec <= 4 tours restants) ;
+ * 3) Explorer la cible '.' ou 'O' de meilleur rapport poids / distance (sans craindre
+ *    les fantômes tant qu'il reste > 4 tours d'énergie, avec contrôle aller-retour des impasses) ;
+ * 4) Se replier en zone sûre tout en se rapprochant des cibles restantes (dist_dot).
+ *
+ * @param map                        La carte du jeu (tableau 2D de caractères).
+ * @param xsize                      Largeur de la carte (nombre de colonnes).
+ * @param ysize                      Hauteur de la carte (nombre de lignes).
+ * @param x                          Abscisse actuelle de Pacman.
+ * @param y                          Ordonnée actuelle de Pacman.
+ * @param lastdirection              Dernière direction jouée (-1 au tout premier tour).
+ * @param energy                     Indique si le mode énergie est actif.
+ * @param remainingenergymoderounds  Nombre de tours restants en mode énergie.
+ * @return Direction retenue pour le tour courant (NORTH, EAST, SOUTH ou WEST).
+ */
 direction pacman(
     char **map,                   // the map as a dynamic array of strings, ie of arrays of chars
     int xsize,                    // number of columns of the map
@@ -150,16 +174,10 @@ direction pacman(
     int remainingenergymoderounds // number of remaining rounds in energy mode, if energy mode is true
 )
 {
-  direction d = NORTH; // the direction to return
-  bool north = false;  // indicate whether pacman can go north; no by default
-  bool east = false;   // indicate whether pacman can go east; no by default
-  bool south = false;  // indicate whether pacman can go south; no by default
-  bool west = false;   // indicate whether pacman can go west; no by default
+  direction d = NORTH; // Direction par défaut retournée au moteur
 
-  // Recherche des entités uniques via object_coordinates (structures sur la pile)
+  // 1. Localisation des fantômes et des boules d'énergie ('O') sur la carte courante
   object blinky, inky, pynky, clyde;
-  object pacman_pos = {.x = x, .y = y, .present = true};
-  object door;
   object energies[MAX_ENERGIES];
   int nb_energies = 0;
 
@@ -167,9 +185,8 @@ direction pacman(
   object_coordinates(map, GHOST2, xsize, ysize, &inky);
   object_coordinates(map, GHOST3, xsize, ysize, &pynky);
   object_coordinates(map, GHOST4, xsize, ysize, &clyde);
-  object_coordinates(map, DOOR, xsize, ysize, &door);
 
-  // Remplissage du tableau des énergies ('O') depuis pacman()
+  // Remplissage du tableau des énergies ('O') avec borne MAX_ENERGIES
   for (int ey = 0; ey < ysize && nb_energies < MAX_ENERGIES; ey++)
   {
     for (int ex = 0; ex < xsize && nb_energies < MAX_ENERGIES; ex++)
@@ -190,29 +207,34 @@ direction pacman(
     energies[i].present = false;
   }
 
-  // Création de la carte de poids pour le BFS (cases '.' inexplorées, 'O' énergies, murs...)
+  // 2. Construction des matrices d'analyse pour le tour courant
   int **weight_map = create_weight_map(map, xsize, ysize);
+  object ghosts[NB_FANTOMES] = {blinky, inky, pynky, clyde};
+  int **dist_ghost = compute_ghost_distances(map, xsize, ysize, ghosts, NB_FANTOMES);
+  dead_end_map dead_ends = create_dead_end_map(map, xsize, ysize);
+  int **dist_dot = compute_dot_distances(map, weight_map, xsize, ysize);
 
-  int nx, ny;
-  // Peut-on aller au Nord ?
-  get_next_position(x, y, xsize, ysize, NORTH, &nx, &ny);
-  north = is_walkable(map, nx, ny);
-
-  // Peut-on aller à l'Est ?
-  get_next_position(x, y, xsize, ysize, EAST, &nx, &ny);
-  east = is_walkable(map, nx, ny);
-
-  // Peut-on aller au Sud ?
-  get_next_position(x, y, xsize, ysize, SOUTH, &nx, &ny);
-  south = is_walkable(map, nx, ny);
-
-  // Peut-on aller à l'Ouest ?
-  get_next_position(x, y, xsize, ysize, WEST, &nx, &ny);
-  west = is_walkable(map, nx, ny);
-
-  // debug
+  // Affichages détaillés uniquement lorsque le mode debug du moteur est activé
   if (DEBUG)
   {
+    int nx = 0;
+    int ny = 0;
+    bool north = false;
+    bool east = false;
+    bool south = false;
+    bool west = false;
+    object door;
+
+    object_coordinates(map, DOOR, xsize, ysize, &door);
+    get_next_position(x, y, xsize, ysize, NORTH, &nx, &ny);
+    north = is_walkable(map, nx, ny);
+    get_next_position(x, y, xsize, ysize, EAST, &nx, &ny);
+    east = is_walkable(map, nx, ny);
+    get_next_position(x, y, xsize, ysize, SOUTH, &nx, &ny);
+    south = is_walkable(map, nx, ny);
+    get_next_position(x, y, xsize, ysize, WEST, &nx, &ny);
+    west = is_walkable(map, nx, ny);
+
     printf("Pacman can go: ");
     if (north)
     {
@@ -232,14 +254,11 @@ direction pacman(
     if (west)
       directionprinter(WEST);
     printf("\n");
-  }
 
-  if (DEBUG)
-  {
     printf("PACMAN: '%c' (%d, %d) | WALL: '%c' | PATH: '%c' | DOOR: '%c' | VIRGIN_PATH: '%c'\n"
            "ENERGY: '%c' | GHOSTS: ['%c', '%c', '%c', '%c']\n"
            "SCORES -> Dot: %d pts | Energizer: %d pts\n",
-           PACMAN, pacman_pos.x, pacman_pos.y, WALL, PATH, DOOR, VIRGIN_PATH,
+           PACMAN, x, y, WALL, PATH, DOOR, VIRGIN_PATH,
            ENERGY, GHOST1, GHOST2, GHOST3, GHOST4,
            VIRGIN_PATH_SCORE, ENERGY_SCORE);
     printf("Blinky (%d,%d) [%d] | Inky (%d,%d) [%d] | Pinky (%d,%d) [%d] | Clyde (%d,%d) [%d] | Door (%d,%d)\n",
@@ -270,53 +289,50 @@ direction pacman(
       }
       printf("Cases '.' inexplorees dans weight_map : %d\n", unexplored_count);
     }
-  }
 
-  object ghosts[NB_FANTOMES] = {blinky, inky, pynky, clyde};
-  int **dist_ghost = compute_ghost_distances(map, xsize, ysize, ghosts, NB_FANTOMES);
-  dead_end_map dead_ends = create_dead_end_map(map, xsize, ysize);
-  int **dist_dot = compute_dot_distances(map, weight_map, xsize, ysize);
-
-  if (DEBUG && dead_ends.valid && dist_dot != NULL)
-  {
-    printf("Sortie 2-core locale : dist=%d | Dist cible la plus proche : %d\n",
-           dead_ends.exit_dist[y][x], dist_dot[y][x]);
-  }
-
-  if (DEBUG && dist_ghost != NULL)
-  {
-    printf("Distance au fantome le plus proche : %d\n", dist_ghost[y][x]);
-    printf("Carte dist_ghost :\n");
-    for (int cy = 0; cy < ysize; cy++)
+    if (dead_ends.valid && dist_dot != NULL)
     {
-      for (int cx = 0; cx < xsize; cx++)
+      printf("Sortie 2-core locale : dist=%d | Dist cible la plus proche : %d\n",
+             dead_ends.exit_dist[y][x], dist_dot[y][x]);
+    }
+
+    if (dist_ghost != NULL)
+    {
+      printf("Distance au fantome le plus proche : %d\n", dist_ghost[y][x]);
+      printf("Carte dist_ghost :\n");
+      for (int cy = 0; cy < ysize; cy++)
       {
-        if (dist_ghost[cy][cx] == INT_MAX)
+        for (int cx = 0; cx < xsize; cx++)
         {
-          printf("  *");
+          if (dist_ghost[cy][cx] == INT_MAX)
+          {
+            printf("  *");
+          }
+          else
+          {
+            printf("%3d", dist_ghost[cy][cx]);
+          }
         }
-        else
-        {
-          printf("%3d", dist_ghost[cy][cx]);
-        }
+        printf("\n");
       }
-      printf("\n");
     }
   }
 
-
-
-  // Décision stratégique : Chasse (si énergie) -> Fuite (si danger) -> Exploration -> Repli sûr
-  const int danger_radius = 6; // We can improve by a test program who run several time the program and analyze the results
+  // 3. Cascade stratégique : Chasse (si énergie) -> Fuite (si danger) -> Exploration -> Repli sûr
+  const int danger_radius = 6;
   bool decision_made = false;
 
+  // Priorité 1 : en mode énergie, tente d'intercepter un fantôme à portée
   if (energy)
   {
     decision_made = find_chase_direction(
         map, xsize, ysize, x, y, ghosts, NB_FANTOMES, remainingenergymoderounds, lastdirection, &d);
   }
 
-  if (!decision_made && !energy && dist_ghost != NULL && dist_ghost[y][x] <= danger_radius)
+  // Priorité 2 : hors invincibilité (ou à l'approche de la fin d'énergie), fuit si un fantôme menace
+  if (!decision_made && dist_ghost != NULL &&
+      ((!energy && dist_ghost[y][x] <= danger_radius) ||
+       (energy && remainingenergymoderounds <= 4 && dist_ghost[y][x] <= 3)))
   {
     d = find_escape_direction(
         map, xsize, ysize, x, y, dist_ghost, weight_map, dist_dot, &dead_ends,
@@ -324,13 +340,16 @@ direction pacman(
     decision_made = true;
   }
 
+  // Priorité 3 : exploration des points (sans craindre les fantômes tant qu'il reste > 4 tours d'énergie)
   if (!decision_made)
   {
+    int **explore_ghost_dist = (energy && remainingenergymoderounds > 4) ? NULL : dist_ghost;
     decision_made = find_explore_direction(
-        map, xsize, ysize, x, y, weight_map, dist_ghost, &dead_ends,
+        map, xsize, ysize, x, y, weight_map, explore_ghost_dist, &dead_ends,
         danger_radius, lastdirection, &d);
   }
 
+  // Priorité 4 : repli sécurisé (marge 1) guidé vers les cibles restantes
   if (!decision_made)
   {
     d = find_escape_direction(
@@ -338,7 +357,6 @@ direction pacman(
         energies, nb_energies, danger_radius, lastdirection, 1);
   }
 
-  // debug
   if (DEBUG)
   {
     printf("Next direction: ");
@@ -346,21 +364,27 @@ direction pacman(
     printf("\n");
   }
 
-
-
-  // Libération des cartes analytiques avant de renvoyer la direction
+  // 4. Libération complète de toute la mémoire allouée durant ce tour
   free_int_grid(dist_dot, ysize);
   free_dead_end_map(&dead_ends, ysize);
   free_weight_map(weight_map, ysize);
   free_int_grid(dist_ghost, ysize);
 
-  // answer to the game engine
   return d;
 }
 
-// the code of your additional functions/procedures must be put below
+/**
+ * @brief Affiche le nom lisible d'une direction sur la sortie standard.
+ *
+ * @details Stratégie de résolution :
+ * Utilise un aiguillage switch sur la valeur de l'énumération compass afin
+ * d'afficher la chaîne correspondante lors des traces de débogage.
+ *
+ * @param d  Direction à afficher (NORTH, EAST, SOUTH ou WEST).
+ */
 static void directionprinter(direction d)
 {
+  // Correspondance directe entre chaque valeur de direction et son libellé
   switch (d)
   {
   case NORTH:
