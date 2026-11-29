@@ -9,9 +9,9 @@
 
 // add the needed C libraries below
 #include <stdbool.h> // bool, true, false
-#include <stdlib.h>  // rand
+#include <stdlib.h>  // malloc, calloc, free, NULL
 #include <stdio.h>   // printf
-#include <limits.h> // INT_MAX
+#include <limits.h>  // INT_MAX
 
 // look at the file below for the definition of the direction type
 // .h must not be modified!
@@ -23,6 +23,7 @@ const char *student_name = "BATTAREL Tao";
 
 #define MAX_ENERGIES 32
 #define NB_FANTOMES 4
+#define ENERGY_EXPLORE_WEIGHT 1
 
 typedef struct object
 {
@@ -403,14 +404,14 @@ static bool is_walkable(char **map, int x, int y) {
  * @brief Retourne la position d'un objet.
  *
  * @details Stratégie de résolution :
- * Parcours le tableau a deux dimensions à la recherche de l'objet.
- * Et passe par adresse ses coordonnées dans le struct.
+ * Parcourt le tableau à deux dimensions à la recherche du caractère demandé
+ * et renseigne ses coordonnées dans la structure passée par adresse.
  *
- * @param map   La carte du jeu (tableau 2D de caractères).
- * @param caract     Caractère de l'objet à trouver.
- * @param xmax     Abscisse maximale de la carte.
- * @param ymax     Ordonnée maximale de la carte.
- * @param entity     Pointeur vers le struct object.
+ * @param map     La carte du jeu (tableau 2D de caractères).
+ * @param caract  Caractère de l'objet à trouver.
+ * @param xmax    Abscisse maximale de la carte.
+ * @param ymax    Ordonnée maximale de la carte.
+ * @param entity  Pointeur vers la structure object.
  */
 static void object_coordinates(char **map, char caract, int xmax, int ymax, object *entity)
 {
@@ -438,14 +439,15 @@ static void object_coordinates(char **map, char caract, int xmax, int ymax, obje
 }
 
 /**
- * @brief Construit une matrice 2D des poids de la carte pour le futur BFS / Dijkstra.
+ * @brief Construit une matrice 2D des poids de la carte pour le BFS d'exploration.
  *
  * @details Stratégie de résolution :
  * Alloue dynamiquement un tableau 2D de même dimension que map (ysize x xmax)
  * afin de traduire chaque caractère ASCII en poids exploitable pour la recherche de chemin :
  * - Les murs (WALL) et la porte des fantômes (DOOR) valent -1 (infranchissables).
- * - Les cases inexplorées (VIRGIN_PATH, '.') reçoivent un poids positif (VIRGIN_PATH_SCORE).
- * - Les boules d'énergie (ENERGY, 'O') reçoivent le poids ENERGY_SCORE.
+ * - Les cases inexplorées (VIRGIN_PATH, '.') reçoivent un poids prioritaire (VIRGIN_PATH_SCORE).
+ * - Les boules d'énergie (ENERGY, 'O') reçoivent un poids faible (ENERGY_EXPLORE_WEIGHT)
+ *   pour éviter de les gaspiller prématurément avant d'avoir collecté les points voisins.
  * - Les cases déjà explorées ou occupées (PATH, PACMAN, fantômes) reçoivent 0.
  *
  * @param map   La carte du jeu (tableau 2D de caractères).
@@ -460,8 +462,8 @@ static int **create_weight_map(char **map, int xmax, int ymax)
     return NULL;
   }
 
-  // Allocation du tableau de pointeurs de lignes
-  int **weights = malloc((size_t)ymax * sizeof(int *));
+  // Allocation initialisée à NULL du tableau de pointeurs de lignes (sûreté analyse statique)
+  int **weights = calloc((size_t)ymax, sizeof(int *));
   if (weights == NULL)
   {
     return NULL;
@@ -491,7 +493,7 @@ static int **create_weight_map(char **map, int xmax, int ymax)
       }
       else if (cell == ENERGY)
       {
-        weights[cy][cx] = ENERGY_SCORE; // Poids pour les énergies 'O'
+        weights[cy][cx] = ENERGY_EXPLORE_WEIGHT; // Poids modéré pour préserver 'O' face aux fantômes
       }
       else
       {
@@ -544,39 +546,32 @@ static void free_weight_map(int **weight_map, int ymax)
  */
 static int **create_int_grid(int xmax, int ymax, int init_value)
 {
-  int **grid = NULL;
-
-  if (ymax > 0 && xmax > 0)
+  if (ymax <= 0 || xmax <= 0)
   {
-    // Allocation du tableau de pointeurs de lignes
-    grid = malloc((size_t)ymax * sizeof(int *));
-    if (grid != NULL)
+    return NULL;
+  }
+
+  // Allocation du tableau de pointeurs de lignes initialisé à NULL
+  int **grid = calloc((size_t)ymax, sizeof(int *));
+  if (grid == NULL)
+  {
+    return NULL;
+  }
+
+  // Allocation et initialisation ligne par ligne
+  for (int y = 0; y < ymax; y++)
+  {
+    grid[y] = malloc((size_t)xmax * sizeof(int));
+    if (grid[y] == NULL)
     {
-      bool alloc_ok = true;
-      int y = 0;
+      // Nettoyage des y lignes déjà allouées + du tableau principal
+      free_int_grid(grid, y);
+      return NULL;
+    }
 
-      // Allocation ligne par ligne tant que tout réussit
-      while (y < ymax && alloc_ok)
-      {
-        grid[y] = malloc((size_t)xmax * sizeof(int));
-        if (grid[y] == NULL)
-        {
-          // Nettoyage des y lignes déjà allouées + du tableau principal
-          free_int_grid(grid, y);
-          grid = NULL;
-          alloc_ok = false;
-        }
-        else
-        {
-          // Initialisation de toute la ligne avec init_value
-          for (int x = 0; x < xmax; x++)
-          {
-            grid[y][x] = init_value;
-          }
-          y++;
-        }
-      }
-
+    for (int x = 0; x < xmax; x++)
+    {
+      grid[y][x] = init_value;
     }
   }
 
