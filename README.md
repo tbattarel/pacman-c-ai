@@ -1,8 +1,8 @@
 # Pacman AI — Projet Langage C (1A Info / ENSSAT)
 
-L'objectif est de coder le « cerveau » de Pacman dans [`player.c`](player.c) en implémentant la fonction [`pacman()`](player.c#L166), appelée à chaque tour par le moteur de jeu fourni ([`pacman.o`](pacman.o)).
+L'objectif est de coder le « cerveau » de Pacman dans [`player.c`](player.c) en implémentant la fonction [`pacman()`](player.c#L160), appelée à chaque tour par le moteur de jeu fourni ([`pacman.o`](pacman.o)).
 
-Au lieu d'un déplacement aléatoire, l'IA modélise le labyrinthe (y compris les téléportations sur les bords) sous forme de graphes et s'appuie sur plusieurs **parcours en largeur (BFS)** ainsi que sur une **analyse topologique en 2-core** pour chasser, fuir, éviter les impasses ou explorer efficacement.
+Au lieu d'un déplacement aléatoire, l'IA s'appuie sur plusieurs **parcours en largeur (BFS)** (y compris à travers les tunnels des bords) et sur une **détection des impasses** pour chasser, fuir vers des boucles sûres, éviter de se faire coincer au fond d'un couloir ou explorer efficacement.
 
 **Dépôt GitLab :** [https://gitlab.enssat.fr/tbattarel/pacman_c](https://gitlab.enssat.fr/tbattarel/pacman_c)
 
@@ -34,16 +34,17 @@ flowchart LR
     OBJ["object_coordinates()"]
     WMAP["create_weight_map() ('.'=10, 'O'=1)"]
     GHOST["compute_ghost_distances() (BFS multi-sources)"]
-    DEAD["create_dead_end_map() (élagage 2-core)"]
+    DEAD["create_dead_end_map() (détection des impasses)"]
     DOT["compute_dot_distances() (BFS cibles)"]
 
     NEXT["get_next_position() (tunnels modulo)"]
     WALK["is_walkable() (ni WALL ni DOOR)"]
     DEG["count_walkable_neighbors() (degré 0..4)"]
     OPP["is_opposite_direction() (lastdirection)"]
+    MIN["min_value() (plafonnement)"]
     GRID["create_int_grid() / free_int_grid()"]
 
-    BFS["run_pacman_bfs() (BFS 1 source + marge D_F)"]
+    BFS["run_pacman_bfs() (BFS 1 source + marge dist_ghost)"]
 
     CHASE["find_chase_direction()"]
     EXPLORE["find_explore_direction()"]
@@ -92,10 +93,11 @@ flowchart LR
     OPP --> CHASE
     OPP --> EXPLORE
     OPP --> ESCAPE
+    MIN --> ESCAPE
 
     WMAP --> EXPLORE
-    DEAD -->|"exit_dist, mouth"| EXPLORE
-    DEAD -->|"exit_dist, mouth"| ESCAPE
+    DEAD -->|"exit_dist, exit_x, exit_y"| EXPLORE
+    DEAD -->|"exit_dist, exit_x, exit_y"| ESCAPE
     GHOST --> EXPLORE
     GHOST --> ESCAPE
     DOT -->|"dist_dot"| ESCAPE
@@ -115,28 +117,28 @@ flowchart LR
 flowchart TD
     START(["Début du tour : appel à pacman()"])
     INIT["1. Repérage des fantômes et des 'O' via object_coordinates()"]
-    GRIDS["2. Calcul de weight_map ('.'=10, 'O'=1), dist_ghost D_F, dead_ends (2-core) et dist_dot"]
+    GRIDS["2. Calcul de weight_map ('.'=10, 'O'=1), dist_ghost, dead_ends (impasses) et dist_dot"]
 
     E_CHECK{"energy == true ?"}
     CHASE["find_chase_direction() : BFS sans filtre fantôme"]
     CHASE_OK{"Fantôme à d_ghost == 1 (rem >= 2) ou (d_ghost <= 6 et 2*d_ghost + 2 <= rem) ?"}
     RET_CHASE(["Choisir direction vers ce fantôme"])
 
-    DANGER_CHECK{"(!energy et D_F <= 6) ou (energy et rem <= 4 et D_F <= 3) ?"}
+    DANGER_CHECK{"(!energy et dist_ghost <= 6) ou (energy et rem <= 4 et dist_ghost <= 3) ?"}
     ESC_DANGER["find_escape_direction(..., safety_margin = 1)"]
 
-    EXPLORE["find_explore_direction() : BFS (marge 1, ou 0 si energy et rem > 4) + contrôle aller-retour 2-core (2 passes)"]
+    EXPLORE["find_explore_direction() : BFS (marge 1, ou 0 si energy et rem > 4) + contrôle aller-retour impasse (2 passes)"]
     EXP_OK{"Au moins une cible weight_map > 0 sûre ?"}
-    RET_EXP(["Choisir cible maximisant poids / d_pac (tie-break sans demi-tour)"])
+    RET_EXP(["Choisir cible maximisant poids / d_pac (égalité : distance, continuité)"])
 
     ESC_FALLBACK["Repli sûr : find_escape_direction(..., safety_margin = 1)"]
 
-    ESC_START["Dans find_escape_direction() : BFS Voronoï à marge 1 et marge 2 agrégés par direction"]
-    ESC_NRJ{"Une 'O' sûre est proche (<= 4) ou danger imminent (D_F <= 4 ou 2-core <= 6) ?"}
+    ESC_START["Dans find_escape_direction() : BFS marge 1 et marge 2 regroupés par direction"]
+    ESC_NRJ{"Une 'O' sûre est proche (<= 4) ou danger imminent (dist <= 4 ou peu de boucles <= 6) ?"}
     RET_NRJ(["Foncer vers la 'O' sûre la plus proche"])
     ESC_CELL{"Au moins un voisin atteint des cases sûres ?"}
-    RET_SCORE(["Choisir la direction maximisant : 2-core, marge >= 2, sortie d'impasse, carrefours, g_imm, dist_dot et anti-demi-tour"])
-    RET_PLANB(["Plan B : voisin praticable maximisant D_F, 2-core, degré et continuité"])
+    RET_SCORE(["Choisir la direction maximisant : boucle sûre, marge >= 2, sortie d'impasse, carrefours, distance fantômes, dist_dot et anti-demi-tour"])
+    RET_PLANB(["Plan B : voisin praticable maximisant distance fantôme, boucle, degré et continuité"])
 
     FREE["Libération mémoire : dist_dot, dead_ends, weight_map et dist_ghost"]
     END(["Retour de la direction d au moteur"])
@@ -173,16 +175,16 @@ flowchart TD
 2. **Carte des distances aux fantômes (`compute_ghost_distances`)**
    Un **BFS multi-sources** place les 4 fantômes (`GHOST1` à `GHOST4`) dans la même file au départ à distance `0`. Les fantômes peuvent franchir `DOOR` (la porte de leur enclos), tandis que `is_walkable()` bloque `WALL` et `DOOR` pour Pacman.
 
-3. **Analyse topologique des impasses en 2-core (`create_dead_end_map`)**
-   Un élagage itératif des sommets de degré `<= 1` extrait le **2-core** (l'ensemble des cases appartenant à au moins un cycle). Pour chaque case située dans une impasse, un BFS depuis le 2-core calcule la distance exacte de sortie `exit_dist` et l'entrée associée `(mouth_x, mouth_y)`. Lors de l'exploration, Pacman vérifie `D_P(c) + exit_dist(c) + 1 <= D_F(mouth)` pour ne jamais se laisser enfermer au fond d'un cul-de-sac.
+3. **Détection des impasses et sorties vers les boucles (`create_dead_end_map`)**
+   En retirant étape par étape les cases qui n'ont qu'une seule sortie praticable, on isole les **boucles** du labyrinthe des **impasses**. Pour chaque case située dans une impasse, un BFS depuis ces boucles calcule la distance de sortie `exit_dist` et les coordonnées `(exit_x, exit_y)` de la sortie à rejoindre. Lors de l'exploration, Pacman vérifie `d_pac + exit_dist + 1 <= dist_ghost[exit_y][exit_x]` pour ne jamais se laisser enfermer au fond d'un couloir.
 
 4. **Conservation des énergies `'O'` et gestion du mode invincible (`create_weight_map`, `find_chase_direction`)**
    * `create_weight_map()` attribue un poids de `1` (`ENERGY_EXPLORE_WEIGHT`) aux `'O'` contre `10` (`VIRGIN_PATH_SCORE`) aux `.` afin de nettoyer les points voisins en priorité et préserver les `'O'` pour les situations critiques.
    * En mode `energy == true`, `find_chase_direction()` ne poursuit que les fantômes proches (`d_ghost <= 6` avec marge `2 * d_ghost + 2 <= remainingenergymoderounds`). Tant qu'il reste `> 4` tours d'énergie, l'exploration ignore la peur des fantômes (`dist_ghost = NULL`), puis réactive la prudence à l'approche de l'expiration (`<= 4` tours).
 
-5. **Fuite Voronoï par direction et anti-oscillation (`find_escape_direction`)**
-   * Deux BFS contraints depuis Pacman (`D_P + 1 <= D_F` et `D_P + 2 <= D_F`) sont agrégés par première direction (`NORTH`, `EAST`, `SOUTH`, `WEST`) plutôt que case par case.
-   * Le score privilégie l'accès au **2-core**, la zone à marge `>= 2`, la sortie d'une impasse, les carrefours (`deg >= 3`), la distance aux fantômes et le rapprochement progressif vers les points restants (`compute_dot_distances()`), tout en appliquant une pénalité adaptative sur le demi-tour (`is_opposite_direction(dir, lastdirection)`).
+5. **Fuite en zone sûre par direction et anti-oscillation (`find_escape_direction`)**
+   * Deux BFS depuis Pacman (`dist_pac + 1 <= dist_ghost` et `dist_pac + 2 <= dist_ghost`) sont regroupés pour chacune des 4 directions de départ (`NORTH`, `EAST`, `SOUTH`, `WEST`) plutôt que case par case.
+   * Le score privilégie l'accès aux **boucles**, la zone avec au moins `2` cases de marge, la sortie d'une impasse, les carrefours (`deg >= 3`), la distance aux fantômes et le rapprochement progressif vers les points restants (`compute_dot_distances()`), tout en pénalisant les demi-tours (`is_opposite_direction(dir, lastdirection)`).
    * Même en repli final, la marge reste `safety_margin = 1` pour éviter les collisions frontales à égalité de distance.
 
 ---
@@ -222,11 +224,11 @@ doxygen Doxyfile
 ## Limites connues et pistes d'amélioration
 
 ### Problèmes corrigés
-* **Oscillations ping-pong supprimées :** la prise en compte de `lastdirection` (`is_opposite_direction`) et l'agrégation des métriques par direction dans `find_escape_direction()` éliminent les allers-retours stériles dans les couloirs et devant les carrefours.
-* **Plus de suicide sur malus `-40` ni sur repli à marge `0` :** le malus fixe sur les culs-de-sac qui faisait foncer vers un fantôme a été remplacé par l'analyse 2-core (`create_dead_end_map()`), et le repli final conserve `safety_margin = 1`.
+* **Oscillations ping-pong supprimées :** la prise en compte de `lastdirection` (`is_opposite_direction`) et l'évaluation par direction dans `find_escape_direction()` éliminent les allers-retours stériles dans les couloirs et devant les carrefours.
+* **Plus de suicide sur malus `-40` ni sur repli à marge `0` :** le malus fixe sur les culs-de-sac qui faisait foncer vers un fantôme a été remplacé par la détection des impasses (`create_dead_end_map()`), et le repli final conserve `safety_margin = 1`.
 * **Gestion des énergies et fins de partie :** les `'O'` ne détournent plus Pacman des `.` adjacents en début de partie, et la transition en fin de mode énergie (`remainingenergymoderounds <= 4`) évite de rester piégé près de l'enclos des fantômes.
 
 ### Limites restantes et pistes futures
-* **Cartes très contraintes en `-mode original` :** sur des labyrinthes étroits à un seul tunnel comme `level1.map` (taux de victoire observé en `-mode original` : `9/10` sur `level3.map`, `3/10` sur `level2.map`, `0/10` sur `level1.map` malgré un net nettoyage des points ; `8/9` en `-mode easy`), lorsque les 4 fantômes convergent simultanément à vitesse `1.0`, une prise en tenaille reste possible dans les longs couloirs périphériques sans anticipation multi-coups des trajectoires fantômes.
+* **Cartes très contraintes en `-mode original` :** sur des labyrinthes étroits à un seul tunnel comme `level1.map` (taux de victoire observé en `-mode original` : `4/5` sur `level3.map`, `1/5` sur `level2.map`, `0/5` sur `level1.map` ; `8/9` en `-mode easy`, soit `2/3` sur `level1.map` et `3/3` sur `level2.map` et `level3.map`), lorsque les 4 fantômes convergent simultanément à vitesse `1.0`, une prise en tenaille reste possible dans les longs couloirs périphériques sans anticipation multi-coups des trajectoires fantômes.
 * **Comportement du moteur précompilé (`pacman.o`) :** un `SIGSEGV` interne au moteur (`ghost3`) peut survenir ponctuellement en `-mode original`, ainsi qu'une exception arithmétique (`FPE`) si `-delay 0` est passé en argument.
 * **Piste d'évolution :** ajouter un modèle prédictif simple des cases ciblées à `t+2` / `t+3` par les fantômes pour anticiper les fermetures de couloirs à deux sorties avant d'y entrer.
