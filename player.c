@@ -49,7 +49,7 @@ typedef struct dead_end_map {
   bool valid;
 } dead_end_map;
 
-// Prototypes des fonctions auxiliaires (locales à player.c grâce à static)
+// Prototypes des fonctions auxiliaires
 static void directionprinter(direction d);
 
 static void get_next_position(int x, int y, int xsize, int ysize, direction d, int *nx, int *ny);
