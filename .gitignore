@@ -1,20 +1,24 @@
-# IDE / éditeurs
-.idea
+# IDE / editors
+.idea/
 .vscode/
 
-# Dossiers de build CMake / CLion et rapports CI locaux
+# CMake / CLion build folders & local CI reports
 cmake-build-*/
 build/
 dist/
 reports/
 .trivycache/
 
-# Exécutables et artefacts de compilation C
+# Generated Doxygen documentation
+docs/
+
+# C binaries & build artifacts (keep ENSSAT engine pacman.o tracked)
 pacman
 pacman-ubsan
 *.exe
 *.out
 *.o
+!pacman.o
 *.obj
 *.a
 *.lib
@@ -22,5 +26,15 @@ pacman-ubsan
 *.dll
 *.dylib
 
-# Conserver le moteur précompilé fourni par le sujet
-!pacman.o
+# Academic subject PDF (keep excluded while allowing future .pdf reports)
+Sujet du projet.pdf
+
+# LaTeX sources & temp files
+*.tex
+*.aux
+*.log
+*.out
+*.toc
+*.synctex.gz
+*.fls
+*.fdb_latexmk
